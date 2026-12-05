@@ -106,8 +106,53 @@ So for a gradient from points alone, the spline in tension with small discs and 
 plate spline WebKit draws with one function changed, and it has none of what was wrong with it: it stays within
 the stops' colors, it doesn't run away past them, and it needs no special case for stops on a line.
 
+## What the tension is in
+
+A tension is one over a length, and above it's in the box's shorter side. The other choice is the stops' own
+scale: how far the farthest stop is from their center, which is the length the thin plate spline is already fit
+in. Then nothing of the box is left in the formula. The least tension, of 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24 and
+up, that keeps the plane's gradient within 0.01 of the stops' components, in the box's shorter side, and that
+times the stops' scale:
+
+| Preset | The stops' scale | Points: tension, times the scale | Discs: tension, times the scale |
+|---|---|---|---|
+| Four stops | 0.52 | 8, 4.2 | 6, 3.1 |
+| Three stops | 0.50 | 8, 4.0 | 4, 2.0 |
+| Six stops | 0.67 | 8, 5.3 | 6, 4.0 |
+| Scattered sunset | 0.81 | 8, 6.5 | 4, 3.2 |
+| Two stops close together | 0.69 | 24, 16.7 | 8, 5.6 |
+| Stops on a line | 0.61 | 12, 7.3 | 6, 3.6 |
+| Stops in one corner | 0.22 | 16, 3.5 | 8, 1.7 |
+| Spread | 0.43 | 12, 5.2 | 6, 2.6 |
+| Stops just outside the box | 0.87 | 8, 6.9 | 6, 5.2 |
+| Thin box | 2.65 | 3, 8.0 | 1.5, 4.0 |
+| Finch et al., Figure 8: two points make a ramp | 0.25 | 6, 1.5 | 3, 0.8 |
+
+And with the stops of three presets drawn in toward a corner of the box or its middle, with discs:
+
+| Preset | Drawn toward | As it is | To 75% | 50% | 35% | 25% |
+|---|---|---|---|---|---|---|
+| Six stops | a corner | 6, 4.0 | 6, 3.0 | 8, 2.7 | 12, 2.8 | 12, 2.0 |
+| Six stops | the middle | 6, 4.0 | 6, 3.0 | 8, 2.7 | 12, 2.8 | 12, 2.0 |
+| Four stops | a corner | 6, 3.1 | 6, 2.4 | 8, 2.1 | 12, 2.2 | 16, 2.1 |
+| Four stops | the middle | 6, 3.1 | 6, 2.4 | 8, 2.1 | 12, 2.2 | 16, 2.1 |
+| Scattered sunset | a corner | 4, 3.2 | 6, 3.6 | 6, 2.4 | 8, 2.3 | 12, 2.4 |
+| Scattered sunset | the middle | 4, 3.2 | 6, 3.6 | 8, 3.2 | 12, 3.4 | 12, 2.4 |
+
+- **In the stops' scale it's nearly level.** Drawn in to a quarter of their size, the tension the stops need goes
+  from 4 or 6 to 12 or 16 in the box's shorter side, and stays between 2 and 3.6 in their own scale. Toward a
+  corner or toward the middle makes no difference in the plane, where the series needed more in a corner.
+- **Across the presets it's 1.7 to 4 for most, with discs:** 0.8 for two stops alone, and 5.2 and 5.6 for "Stops
+  just outside the box" and "Two stops close together".
+- **So a tension of about 4 in the stops' scale, with discs, is a default with nothing to choose** and nothing of
+  the box in it. Those last two presets are the ones it leaves over 0.01. What "Two stops close together" needs is
+  a tension that follows how near the nearest stops are, which nothing here has tried.
+- **The discs are still in the box's units** here, 1% of its shorter side. In the stops' scale they'd be a share of
+  that.
+
+The editor's Tension in setting has both.
+
 ## What it doesn't cover
 
-How it looks beside the others, which the editor is for. A disc held as a disc and not as a ring of points. What
-the tension should be measured in, if not the box's shorter side: the stops' own reach is the other choice, and
-`../overshoot`'s Which tension says the series' needs didn't follow it.
+How it looks beside the others, which the editor is for. A disc held as a disc and not as a ring of points. A
+tension that's more where stops are close together. And discs in the stops' scale.

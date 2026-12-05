@@ -51,6 +51,25 @@ test("measure", async t => {
             }
             state.limit = "none";
             changed();
+            // For the spline: in tension, in the stops' scale, its stops holding points and then discs.
+            if (view.model === "spline") {
+                row.plane = { point: {}, disc: {} };
+                state.tensionIn = "stops";
+                for (const holds of ["point", "disc"]) {
+                    state.seriesStops = holds;
+                    for (const tension of [2, 3, 4, 6, 8]) {
+                        state.tension = tension;
+                        changed();
+                        const tense = await grab(index);
+                        numbersText(view);
+                        row.plane[holds][tension] = { worst: tense.past?.worst ?? 0, outside: tense.stats.outside / tense.stats.count, spread: spreadOf(tense.values) };
+                    }
+                }
+                state.tension = 0;
+                state.tensionIn = "box";
+                state.seriesStops = "point";
+                changed();
+            }
             // For the series: the same with each tension, its stops holding points and then discs.
             if (view.model !== "series")
                 continue;

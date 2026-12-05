@@ -297,6 +297,60 @@ share of where they were, with discs: the least tension, and the colors kept.
   out from where the stops are would have to measure the empty part, and nothing here says how. The editor's
   Tension has 12 and 24.
 
+## The spline in tension
+
+`../tension-spline` has the same tension in the whole plane: the thin plate spline with another U, and with the
+tension in the stops' own scale, nothing of the box in it. The editor's spline box draws it, and `measure.py`
+measures it as it does the rest. Interpolating in oklab, with stops that hold discs: how far past the stops'
+colors, the share outside sRGB, and how far the colors are from their average as a share of the harmonic grid's.
+None is the thin plate spline.
+
+| Preset | None | 2 | 3 | 4 | 6 | 8 |
+|---|---|---|---|---|---|---|
+| Four stops | 0.145, 42%, 234% | 0.001, 7%, 169% | 0, 0%, 159% | 0, 0%, 150% | 0, 0%, 137% | 0, 0%, 127% |
+| Three stops | 0.231, 45%, 311% | 0, 0%, 179% | 0, 0%, 165% | 0, 0%, 155% | 0, 0%, 139% | 0, 0%, 129% |
+| Six stops | 0.103, 13%, 184% | 0, 0%, 163% | 0, 0%, 158% | 0, 0%, 153% | 0, 0%, 143% | 0, 0%, 135% |
+| Scattered sunset | 0.073, 24%, 225% | 0.009, 2%, 187% | 0.003, 1%, 182% | 0, 0%, 177% | 0, 0%, 167% | 0, 0%, 159% |
+| Two stops close together | 10.244, 91%, 6255% | 0.076, 5%, 445% | 0.046, 2%, 382% | 0.026, 1%, 336% | 0.006, 0%, 276% | 0.003, 0%, 238% |
+| Stops on a line | 0.161, 20%, 195% | 0.003, 3%, 163% | 0, 2%, 154% | 0, 1%, 147% | 0, 0%, 136% | 0, 0%, 128% |
+| Stops in one corner | 0.673, 77%, 682% | 0, 1%, 170% | 0, 0%, 153% | 0.001, 0%, 142% | 0.001, 0%, 127% | 0.001, 0%, 118% |
+| Spread | 0.194, 46%, 196% | 0.088, 2%, 124% | 0.087, 2%, 120% | 0.085, 2%, 116% | 0.080, 1%, 112% | 0.074, 1%, 108% |
+| Opacity | 2.290, 80%, 316% | 0.242, 69%, 198% | 0.176, 43%, 186% | 0.117, 8%, 176% | 0.013, 2%, 160% | 0.002, 0%, 150% |
+| A color wheel | 0.272, 100%, 199% | 0.001, 71%, 146% | 0.001, 51%, 139% | 0.001, 40%, 134% | 0.001, 19%, 125% | 0.001, 9%, 118% |
+| Stops just outside the box | 0.149, 41%, 239% | 0.011, 11%, 195% | 0.004, 4%, 189% | 0.001, 0%, 183% | 0, 0%, 172% | 0, 0%, 162% |
+| Thin box | 0.319, 62%, 186% | 0.011, 11%, 130% | 0.003, 8%, 128% | 0.002, 1%, 125% | 0, 0%, 120% | 0, 0%, 115% |
+| Missing components | 0.237, 74%, 259% | 0, 35%, 174% | 0, 29%, 163% | 0, 21%, 154% | 0, 7%, 141% | 0, 4%, 131% |
+| Finch et al., Figure 8: two points make a ramp | 0.323, 16%, 381% | 0, 0%, 174% | 0, 0%, 154% | 0, 0%, 142% | 0.001, 0%, 126% | 0.001, 0%, 116% |
+
+With stops that hold points:
+
+| Preset | None | 2 | 3 | 4 | 6 | 8 |
+|---|---|---|---|---|---|---|
+| Four stops | 0.145, 42%, 234% | 0.012, 17%, 176% | 0.004, 5%, 162% | 0.002, 1%, 152% | 0.001, 0%, 136% | 0, 0%, 126% |
+| Three stops | 0.231, 45%, 311% | 0.007, 7%, 185% | 0.003, 0%, 168% | 0.001, 0%, 155% | 0, 0%, 138% | 0, 0%, 127% |
+| Six stops | 0.103, 13%, 184% | 0.012, 5%, 170% | 0.005, 0%, 162% | 0.002, 0%, 155% | 0.001, 0%, 144% | 0, 0%, 135% |
+| Scattered sunset | 0.073, 24%, 225% | 0.029, 13%, 200% | 0.018, 10%, 192% | 0.010, 5%, 184% | 0.003, 1%, 171% | 0.001, 0%, 160% |
+| Two stops close together | 10.244, 91%, 6255% | 0.291, 36%, 650% | 0.207, 15%, 513% | 0.155, 7%, 429% | 0.091, 2%, 328% | 0.057, 1%, 270% |
+| Stops on a line | 0.161, 20%, 195% | 0.017, 9%, 168% | 0.006, 5%, 158% | 0.003, 4%, 150% | 0.001, 1%, 137% | 0, 0%, 128% |
+| Stops in one corner | 0.673, 77%, 682% | 0.007, 6%, 179% | 0.002, 1%, 155% | 0.001, 0%, 141% | 0, 0%, 123% | 0, 0%, 112% |
+| Spread | 0.194, 46%, 196% | 0.022, 0%, 117% | 0.008, 0%, 102% | 0.004, 0%, 92% | 0.001, 0%, 79% | 0, 0%, 71% |
+| Opacity | 2.290, 80%, 316% | 0.655, 76%, 216% | 0.525, 62%, 196% | 0.379, 33%, 182% | 0.195, 7%, 162% | 0.067, 2%, 149% |
+| A color wheel | 0.272, 100%, 199% | 0.025, 97%, 154% | 0.010, 69%, 144% | 0.006, 55%, 137% | 0.003, 31%, 125% | 0.001, 13%, 117% |
+| Stops just outside the box | 0.149, 41%, 239% | 0.034, 26%, 205% | 0.018, 20%, 196% | 0.009, 11%, 188% | 0.003, 1%, 174% | 0.001, 0%, 163% |
+| Thin box | 0.319, 62%, 186% | 0.031, 21%, 133% | 0.012, 14%, 130% | 0.008, 10%, 127% | 0.004, 2%, 121% | 0.002, 0%, 115% |
+| Missing components | 0.237, 74%, 259% | 0.007, 42%, 177% | 0.002, 34%, 164% | 0.001, 26%, 154% | 0, 8%, 139% | 0, 4%, 129% |
+| Finch et al., Figure 8: two points make a ramp | 0.323, 16%, 381% | 0.004, 0%, 176% | 0.001, 0%, 153% | 0, 0%, 139% | 0, 0%, 121% | 0, 0%, 111% |
+
+- **With discs and a tension of 4 in the stops' scale, it's within 0.002 in every preset but three:** "Two stops
+  close together" at 0.026, "Opacity" at 0.117, and "Spread", whose discs overlap. At 6 the first two are 0.006
+  and 0.013.
+- **Points come close:** at 4, 0.01 or under in all but "Two stops close together" and "Opacity"; at 6, within 0.004
+  in all but those.
+- **It keeps the colors about as the series does.** At 4 they're around one and a half times as far from their
+  average as the harmonic grid's, where the thin plate spline's are nearly twice or more.
+- **In the editor it looks the part:** "Six stops" at 4 with discs is the thin plate spline's gradient without the
+  glare past the stops, each stop a soft patch, and much like the series with the same tension beside it.
+
 ## What it doesn't cover
 
 How each looks. The weighted average is level at every stop and carries no slope past them, so its stops show as

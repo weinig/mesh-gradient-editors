@@ -99,6 +99,25 @@ if(IMAGE){
     out.push([series(p,0,true),series(p,12,true),plane(p,0,false),plane(p,4,true),plane(p,8,true),plane(p,12,true)]);}
   print(JSON.stringify({GX,GY,rows:out}));
 } else {
+// The least tension that keeps the plane's gradient within 0.01, in the box's shorter side, and the same times
+// the stops' own scale, which is how far the farthest is from their center: for each preset, and for three with
+// their stops drawn in toward a corner or the middle.
+const TAUS=[1,1.5,2,3,4,6,8,12,16,24,32,48,64,96];
+function scaleOf(p){const sh=Math.min(p.w,p.h),P=p.stops.map(s=>[s[0]*p.w/sh,s[1]*p.h/sh]);
+  const c=[0,1].map(k=>P.reduce((sum,q)=>sum+q[k],0)/P.length);return Math.max(...P.map(q=>Math.hypot(q[0]-c[0],q[1]-c[1])));}
+function leastPlane(p,disc){for(const tau of TAUS)if(past(p,plane(p,tau,disc))<0.01)return tau;return NaN;}
+print("The plane's least tension for under 0.01: preset | scale | points: tension, times scale | discs: tension, times scale");
+for(const p of PRESETS){const sc=scaleOf(p),a=leastPlane(p,false),b=leastPlane(p,true);
+  print([p.name,sc.toFixed(2),a+", "+(a*sc).toFixed(1),b+", "+(b*sc).toFixed(1)].join(" | "));}
+print("");
+print("The same, discs, with the stops drawn in: preset | toward | share | scale | tension | times scale");
+for(const name of ["Six stops","Four stops","Scattered sunset"]){const p=PRESETS.find(q=>q.name===name);
+  for(const [toward,at] of [["corner",[0.04,0.04]],["middle",[0.5,0.5]]])for(const share of [1,0.75,0.5,0.35,0.25]){
+    if(share===1&&toward==="middle")continue;
+    const q={...p,stops:p.stops.map(([x,y,c])=>[at[0]+(x-at[0])*share,at[1]+(y-at[1])*share,c])};
+    const sc=scaleOf(q),tau=leastPlane(q,true);
+    print([name,share===1?"as it is":toward,share,sc.toFixed(2),tau,(tau*sc).toFixed(1)].join(" | "));}}
+print("");
 print("Discs: the colors kept, against the series with no tension: the series at 12, and the plane at 4, 8 and 12");
 for(const p of PRESETS){const base=spread(series(p,0,true)),pc=v=>Math.round(100*spread(v)/base)+"%";
   print([p.name,pc(series(p,12,true)),pc(plane(p,4,true)),pc(plane(p,8,true)),pc(plane(p,12,true))].join(" | "));}

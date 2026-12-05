@@ -39,13 +39,23 @@
                     <option value="0">None</option>
                     <option>1</option>
                     <option>2</option>
+                    <option>3</option>
                     <option>4</option>
+                    <option>6</option>
                     <option>8</option>
                     <option>12</option>
                     <option>16</option>
                     <option>24</option>
                     <option>32</option>
                     <option>64</option>
+                </select>
+                <span class="note">for the spline and the series</span>
+            </div>
+            <div id="tensionInRow" class="row" title="What the tension's length is measured in. The box's shorter side: the same number is the same length in every gradient of that box. The stops' scale: how far the farthest stop is from the stops' center, which is the length the thin plate spline is fit in; then the same stops drawn larger or smaller, or in another box, have the same tension for their size, and with it the spline in tension depends on the stops alone.">
+                <label for="tensionIn">Tension in</label>
+                <select id="tensionIn">
+                    <option value="box">The box's shorter side</option>
+                    <option value="stops">The stops' scale</option>
                 </select>
                 <span class="note">for the spline and the series</span>
             </div>

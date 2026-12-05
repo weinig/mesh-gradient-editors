@@ -257,6 +257,8 @@ function acceptsState(data) {
         data.limit = "none";
     if (!SERIES_STOPS.includes(data.seriesStops))
         data.seriesStops = "point";
+    if (!TENSION_UNITS.includes(data.tensionIn))
+        data.tensionIn = "box";
     if (!SERIES_TENSIONS.includes(data.tension))
         data.tension = 0;
     if (!SERIES_OUTSIDE.includes(data.outside))
@@ -281,6 +283,7 @@ function presetState(index) {
         limit: state?.limit ?? "none",
         seriesStops: state?.seriesStops ?? "point",
         tension: state?.tension ?? 0,
+        tensionIn: state?.tensionIn ?? "box",
         outside: state?.outside ?? "mirror",
         power: state?.power ?? 2,
         cosines: state?.cosines ?? SERIES_MOST,
@@ -438,7 +441,7 @@ function fitSpline(colors) {
     for (const point of points)
         point.position = [(point.position[0] - origin[0]) / scale, (point.position[1] - origin[1]) / scale];
     // The tension is in the box's shorter side; here it's in the spline's own units.
-    const tension = state.tension * scale;
+    const tension = boxTension() * scale;
 
     // The linear part: a for one stop, a + b t along the line for stops all on a line, so the spline is the same
     // either side of it, and a + b x + c y otherwise. In tension it's a alone: a skin has no slope to carry far from
@@ -512,7 +515,7 @@ function fitSpline(colors) {
 // change to the stops, the box or the space.
 let fittedSpline = null;
 function currentSpline() {
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space, state.tension, state.seriesStops]);
+    const key = JSON.stringify([state.stops, state.width, state.height, state.space, state.tension, state.tensionIn, state.seriesStops]);
     if (fittedSpline?.key !== key)
         fittedSpline = { key, spline: fitSpline(stopColors()) };
     return fittedSpline.spline;
@@ -830,7 +833,22 @@ function seriesSummed(alpha, t) {
 // λ². τ is one over a length, here in the box's shorter side: nearer a stop than that length the sheet is as stiff as
 // before, so a stop still holds it at a point, and further away it's the harmonic model's skin, which can't go past
 // what holds it. 0 is no tension. Each of these is τ times the box's shorter side.
-const SERIES_TENSIONS = [0, 1, 2, 4, 8, 12, 16, 24, 32, 64];
+const SERIES_TENSIONS = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 64];
+
+// What the tension's length is measured in: the box's shorter side, or the stops' own scale, which is how far the
+// farthest stop is from their center, the length the thin plate spline is fit in. In the stops' scale the same
+// stops drawn larger or smaller, or in another box, have the same tension for their size.
+const TENSION_UNITS = ["box", "stops"];
+function stopsScale() {
+    const [sx, sy] = boxScale();
+    const places = state.stops.map(stop => [stop.p[0] * sx, stop.p[1] * sy]);
+    const center = [0, 1].map(axis => places.reduce((sum, place) => sum + place[axis], 0) / Math.max(places.length, 1));
+    const farthest = Math.max(0, ...places.map(place => Math.hypot(place[0] - center[0], place[1] - center[1])));
+    return farthest > 0 ? farthest : 1;
+}
+
+// The tension as one over a length in the box's shorter side, which is what the fits take.
+const boxTension = () => state.tensionIn === "stops" ? state.tension / stopsScale() : state.tension;
 
 // Σ over every n, negative too, of cos(n π t) / (a² + (n π)²), for t from 0 to 2 and a over 0, in falling
 // exponentials: cosh(a (1 − t)) / (a sinh a).
@@ -960,13 +978,13 @@ function seriesPlaces() {
 // G between each two stops: worked out once for each change to where the stops are or to the box.
 let seriesPulls = null;
 function pullsBetween({ size, places }) {
-    const key = JSON.stringify([size, places.map(place => place.position), state.tension]);
+    const key = JSON.stringify([size, places.map(place => place.position), boxTension()]);
     if (seriesPulls?.key !== key) {
         const count = places.length;
         const pulls = new Float64Array(count * count);
         for (let i = 0; i < count; ++i) {
             for (let j = i; j < count; ++j)
-                pulls[i * count + j] = pulls[j * count + i] = seriesPull(...size, places[i].position, places[j].position, state.tension);
+                pulls[i * count + j] = pulls[j * count + i] = seriesPull(...size, places[i].position, places[j].position, boxTension());
         }
         seriesPulls = { key, pulls };
     }
@@ -985,7 +1003,7 @@ function fitSeries(colors) {
     const result = {
         size, origin, places: places.map(place => place.position), stops: places.map(place => place.stop),
         moved: places.map(place => place.moved), rings: places.map(place => place.ring), weights: places.map(() => [0, 0, 0, 0]), constant: [0, 0, 0, 0],
-        tension: state.tension,
+        tension: boxTension(),
     };
     if (!count)
         return result;
@@ -1056,7 +1074,7 @@ function tableColor(table, cosines, cut, [u, v]) {
 // once for each change to the stops, the box, its edges, the space or the table's size.
 let fittedSeries = null;
 function currentSeries() {
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space, seriesBox(), state.cosines, state.tension, state.seriesStops]);
+    const key = JSON.stringify([state.stops, state.width, state.height, state.space, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
     if (fittedSeries?.key !== key) {
         const series = fitSeries(stopColors());
         fittedSeries = { key, series, table: seriesTable(series, state.cosines) };
@@ -2100,6 +2118,8 @@ function updateControls() {
     $("seriesStopsRow").hidden = !state.models.some(takesDiscs);
     $("tension").value = String(state.tension);
     $("tensionRow").hidden = !state.models.some(takesDiscs);
+    $("tensionIn").value = state.tensionIn;
+    $("tensionInRow").hidden = !state.models.some(takesDiscs) || !state.tension;
     $("cutRow").hidden = state.view !== "partial";
     $("cut").max = String(state.cosines);
     $("cut").value = String(Math.min(state.cut, state.cosines));
@@ -2218,6 +2238,10 @@ $("seriesStops").addEventListener("change", () => {
     state.seriesStops = $("seriesStops").value;
     changed();
 });
+$("tensionIn").addEventListener("change", () => {
+    state.tensionIn = $("tensionIn").value;
+    changed();
+});
 $("tension").addEventListener("change", () => {
     state.tension = Number($("tension").value);
     changed();
@@ -2327,7 +2351,7 @@ __COMMON_CONTROLS__
 // With another model first, a made-up one, in which the series is biharmonic, with its tension if it has any, and
 // its spreads if its stops hold discs:
 //
-//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> ]? | harmonic | average ] in <space> , <stop># )
+//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> stops? ]? | harmonic | average ] in <space> , <stop># )
 //   <stop> = <color> <position> [ spread <percentage> ]?
 
 const number = v => String(Math.round(v * 100) / 100 || 0);
@@ -2370,7 +2394,7 @@ function cssText() {
     // The series is the biharmonic model, and it and the average have nothing for a spread to do.
     const grid = model === "biharmonic" || model === "harmonic" || (takesDiscs(model) && state.seriesStops === "disc");
     // The series' tension is made up too: a number after the model.
-    const name = (model === "series" ? "biharmonic" : model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}` : "");
+    const name = (model === "series" ? "biharmonic" : model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${state.tensionIn === "stops" ? " stops" : ""}` : "");
     return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid))].join(",\n    ")});`;
 }
 
@@ -2438,7 +2462,7 @@ function coefficientsText(spline) {
     spline.stops.forEach((stop, i) => byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + spline.centers[i][2 + k])));
     const ringed = (spline.rings ?? []).filter(ring => ring).length;
     return [
-        (spline.tension ? `In tension, ${state.tension}: U is K0(x) + ln(x / 2) + γ with x the tension times the distance, the linear part is a alone, and further from a stop than ${(100 / state.tension).toPrecision(2)}% of the box's shorter side it's the harmonic model's skin. ` : "")
+        (spline.tension ? `In tension, ${state.tension}${state.tensionIn === "stops" ? " in the stops' scale" : ""}: U is K0(x) + ln(x / 2) + γ with x the tension times the distance, the linear part is a alone, and further from a stop than ${(100 / boxTension()).toPrecision(2)}% of the box's shorter side it's the harmonic model's skin. ` : "")
             + (ringed ? `Each stop holds a disc: its point and a ring of points around it, ${spline.centers.length} places in all, and a stop's weights here are those of its places together. ` : "")
             + `The spline's coefficients, with the stops' center at ${center} and the farthest stop ${(100 * spline.scale).toFixed(1)}% of the shorter side from it:`,
         ["", ...labels].join("\t"),
@@ -2475,7 +2499,7 @@ function seriesText() {
             + (outside.length ? ` Stop${outside.length > 1 ? "s" : ""} ${outside.join(" and ")} ${outside.length > 1 ? "are" : "is"} outside the series' box, and taken where its mirrors show ${outside.length > 1 ? "them" : "it"}.` : "")
             + (grown ? ` The series' box has grown to ${grown} of the box, to take in the stops outside it.` : "")
             + (ringed ? ` Each stop holds a disc: its point and a ring of points around it, ${series.places.length} places in all, and a stop's weights here are those of its places together.` : "")
-            + (series.tension ? ` With a tension of ${series.tension}, it's the harmonic model's skin further from a stop than ${(100 / series.tension).toPrecision(2)}% of the box's shorter side.` : "")
+            + (series.tension ? ` With a tension of ${state.tension}${state.tensionIn === "stops" ? " in the stops' scale" : ""}, it's the harmonic model's skin further from a stop than ${(100 / series.tension).toPrecision(2)}% of the box's shorter side.` : "")
             + " Its constant and the stops' weights:",
         ["", ...labels].join("\t"),
         row("c", series.constant),
@@ -2540,7 +2564,7 @@ EXTRA.numbers = (view, readout) => {
 // to a fit. The shares add up to 1.
 let fittedShares = null;
 function shareSplines() {
-    const key = JSON.stringify([state.stops.map(stop => [stop.p, stop.spread]), state.width, state.height, state.tension, state.seriesStops]);
+    const key = JSON.stringify([state.stops.map(stop => [stop.p, stop.spread]), state.width, state.height, state.tension, state.tensionIn, state.seriesStops]);
     if (fittedShares?.key !== key) {
         const splines = [];
         for (let first = 0; first < state.stops.length; first += 4)
@@ -2554,7 +2578,7 @@ function shareSplines() {
 // four stops to a fit.
 let fittedSeriesShares = null;
 function shareTables() {
-    const key = JSON.stringify([state.stops.map(stop => [stop.p, stop.spread]), state.width, state.height, seriesBox(), state.cosines, state.tension, state.seriesStops]);
+    const key = JSON.stringify([state.stops.map(stop => [stop.p, stop.spread]), state.width, state.height, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
     if (fittedSeriesShares?.key !== key) {
         const tables = [];
         for (let first = 0; first < state.stops.length; first += 4)

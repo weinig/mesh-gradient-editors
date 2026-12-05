@@ -88,7 +88,7 @@ test("the tension setting shows with the series, is said in the numbers, and is 
     t.ok(/With a tension of 8, it's the harmonic model's skin further from a stop than 13% of the box's shorter side/.test(views[SERIES].numbers.textContent), "with 8, they say how far");
     const data = { stops: structuredClone(state.stops), tension: 8 };
     t.ok(acceptsState(data) && data.tension === 8, "a link's tension is taken");
-    const bad = { stops: structuredClone(state.stops), tension: 3 };
+    const bad = { stops: structuredClone(state.stops), tension: 5 };
     t.ok(acceptsState(bad) && bad.tension === 0, "and one that isn't a choice is none");
     // G from a stop is a peak at the stop now, and the view of it is still within -1 to 1.
     selection = 0;

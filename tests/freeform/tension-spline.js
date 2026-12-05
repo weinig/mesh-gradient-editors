@@ -104,3 +104,30 @@ test("the spline's CSS is WebKit's with no tension and points, and made up with 
     t.below(Math.abs(splineColor(basis, [(center[0] * basis.scale + basis.origin[0] + basis.scale) / basis.boxScale[0], (center[1] * basis.scale + basis.origin[1]) / basis.boxScale[1]])[0] - 1), 1e-9, "U in tension is drawn 1 at r = 1");
     t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
 });
+
+test("in the stops' scale, the spline in tension is the same for the same stops drawn smaller", async t => {
+    set("space", "srgb");
+    await preset("Four stops");
+    set("seriesStops", "point");
+    set("tension", 4);
+    await sleep(300);
+    t.ok(shown("tensionInRow"), "with a tension, what it's in shows");
+    set("tensionIn", "stops");
+    const spline = currentSpline();
+    t.below(Math.abs(spline.tension - 4), 1e-12, "the fit's tension is the number itself, in its own units");
+    t.below(Math.abs(boxTension() - 4 / stopsScale()), 1e-12, "and in the box's shorter side, that over the stops' scale");
+    const at = [[0.3, 0.4], [0.62, 0.7], [0.1, 0.9]];
+    const before = at.map(p => splineColor(spline, p));
+    // Every stop half as far from the box's middle: the gradient is the same one, half the size.
+    state.stops.forEach(stop => stop.p = stop.p.map(v => 0.5 + 0.5 * (v - 0.5)));
+    changed();
+    const after = at.map(p => splineColor(currentSpline(), p.map(v => 0.5 + 0.5 * (v - 0.5))));
+    t.below(Math.max(...before.flatMap((color, i) => color.map((v, k) => Math.abs(v - after[i][k])))), 1e-9, "the colors, where they've moved to");
+    t.ok(/freeform-gradient\(spline tension 4 stops in /.test((state.models = ["spline"], cssText())), "the CSS says which");
+    t.ok(/In tension, 4 in the stops' scale/.test(coefficientsText(currentSpline())), "and the numbers");
+    const data = { stops: structuredClone(state.stops), tensionIn: "stops" };
+    t.ok(acceptsState(data) && data.tensionIn === "stops", "a link's is taken");
+    set("tension", 0);
+    await sleep(300);
+    t.ok(!shown("tensionInRow"), "with no tension it's hidden");
+});

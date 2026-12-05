@@ -123,6 +123,19 @@ def main():
             cells = [cell(first)] + [cell(row[key][tension]) for tension in tensions] + [cell(by[row["preset"], "harmonic"])]
             print(f"| {row['preset']} | " + " | ".join(cells) + " |")
         print()
+    planes = [row for row in rows if "plane" in row]
+    for title, key in (("its stops points", "point"), ("its stops discs", "disc")):
+        print(f"The spline in tension, in the stops' scale, {title}: how far past the stops' colors, the share outside"
+              " sRGB, and how far its colors are from their average as a share of the harmonic grid's:\n")
+        tensions = list(planes[0]["plane"][key]) if planes else []
+        print("| Preset | None | " + " | ".join(tensions) + " |")
+        print("|---|---|" + "---|" * len(tensions))
+        for row in planes:
+            level = by[row["preset"], "harmonic"]["spread"]
+            cell = lambda entry: f"{entry['worst']:.3f}, {100 * entry['outside']:.0f}%, {100 * entry['spread'] / level:.0f}%" if level else "0"
+            print(f"| {row['preset']} | " + " | ".join([cell(row)] + [cell(row["plane"][key][tension]) for tension in tensions]) + " |")
+        print()
+
 
 if __name__ == "__main__":
     main()
