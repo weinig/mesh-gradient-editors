@@ -1,6 +1,17 @@
 // Runs in the freeform editor's page, with the tests' prelude.js: for each preset, reads every model's box back and
 // posts how far it goes past the stops' colors and the gamut to measure.py.
 
+// How far a box's colors are from their average, root mean square, in the components they're interpolated in.
+function spreadOf(values) {
+    const mean = [0, 0, 0], count = values.length / 4;
+    for (let i = 0; i < values.length; i += 4)
+        [0, 1, 2].forEach(k => mean[k] += values[i + k] / count);
+    let sum = 0;
+    for (let i = 0; i < values.length; i += 4)
+        [0, 1, 2].forEach(k => sum += (values[i + k] - mean[k]) ** 2);
+    return Math.sqrt(sum / count);
+}
+
 test("measure", async t => {
     const rows = [];
     set("numbers", true);
@@ -16,7 +27,7 @@ test("measure", async t => {
             const { past, stats } = readout;
             const row = {
                 preset: name, model: view.model, lighter: past?.lighter ?? 0, darker: past?.darker ?? 0, moreColorful: past?.moreColorful ?? 0,
-                worst: past?.worst ?? 0, outside: stats.outside / stats.count, furthest: stats.furthest,
+                worst: past?.worst ?? 0, outside: stats.outside / stats.count, furthest: stats.furthest, spread: spreadOf(readout.values),
             };
             rows.push(row);
             // For the models that can be kept to the stops' colors: how much of the box clamping and easing change by
@@ -40,21 +51,25 @@ test("measure", async t => {
             }
             state.limit = "none";
             changed();
-            // For the series: the same with each tension.
+            // For the series: the same with each tension, its stops holding points and then discs.
             if (view.model !== "series")
                 continue;
             row.tension = {};
-            for (const tension of SERIES_TENSIONS.slice(1)) {
-                state.tension = tension;
-                changed();
-                const tense = await grab(index);
-                numbersText(view);
-                let moved = 0;
-                for (let i = 0; i < free.length; i += 4)
-                    moved = Math.max(moved, ...[0, 1, 2, 3].map(k => Math.abs(tense.values[i + k] - free[i + k])));
-                row.tension[tension] = { worst: tense.past?.worst ?? 0, outside: tense.stats.outside / tense.stats.count, moved };
+            row.discs = {};
+            for (const [holds, into] of [["point", row.tension], ["disc", row.discs]]) {
+                state.seriesStops = holds;
+                for (const tension of SERIES_TENSIONS) {
+                    if (holds === "point" && !tension)
+                        continue;
+                    state.tension = tension;
+                    changed();
+                    const tense = await grab(index);
+                    numbersText(view);
+                    into[tension] = { worst: tense.past?.worst ?? 0, outside: tense.stats.outside / tense.stats.count, spread: spreadOf(tense.values) };
+                }
             }
             state.tension = 0;
+            state.seriesStops = "point";
             changed();
         }
         t.ok(!gpuError, `${name}: ${gpuError}`);

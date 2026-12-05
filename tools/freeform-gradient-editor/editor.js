@@ -83,7 +83,7 @@ const PRESETS = [
     },
     {
         name: "Spread",
-        note: "The same two colors, with no spread on the left and 60% on the right. Spread holds a stop's color across a disc in the grid models, the dashed circle when it's selected. The thin plate spline and the biharmonic series have only the stop's point, so their boxes are the same on both sides.",
+        note: "The same two colors, with no spread on the left and 60% on the right. Spread holds a stop's color across a disc in the grid models, the dashed circle when it's selected. The thin plate spline and the biharmonic series have only the stop's point, so their boxes are the same on both sides; with Stops hold set to A disc, in Settings, the series holds a ring of points around each stop, and its two discs here, which overlap, each keep their own side.",
         state: {
             width: 600, height: 400,
             stops: [
@@ -255,6 +255,8 @@ function acceptsState(data) {
     data.normalization = !!data.normalization;
     if (!LIMITS.includes(data.limit))
         data.limit = "none";
+    if (!SERIES_STOPS.includes(data.seriesStops))
+        data.seriesStops = "point";
     if (!SERIES_TENSIONS.includes(data.tension))
         data.tension = 0;
     if (!SERIES_OUTSIDE.includes(data.outside))
@@ -277,6 +279,7 @@ function presetState(index) {
         splineDrawing: state?.splineDrawing ?? "pixel",
         normalization: state?.normalization ?? false,
         limit: state?.limit ?? "none",
+        seriesStops: state?.seriesStops ?? "point",
         tension: state?.tension ?? 0,
         outside: state?.outside ?? "mirror",
         power: state?.power ?? 2,
@@ -826,19 +829,48 @@ function seriesBox() {
     return { size: [high[0] - low[0], high[1] - low[1]], origin: [-low[0], -low[1]] };
 }
 
-// Where each stop is in the series' box, folded into it, and whether that moved it. Where stops share a place, the
-// last one is used.
+// What a stop holds in the series: its point alone, or a disc out to its spread, as in the grid models. The series
+// has only points to hold, so a disc is the stop's point and a ring of points around it, all the stop's color: the
+// stiff sheet between them is then all but level. The ring's points are about 1.5% of the box's shorter side apart,
+// at least 8 and at most 48. A ring alone holds the color around the disc and not the slope across its rim, and a
+// wide disc would tilt inside it; so a disc of 3% or more has a second ring one step in, which holds the slope, and
+// a sheet held level all round its rim is level inside. Where discs overlap, each keeps the part nearer its own
+// stop: a ring's point that's nearer another stop than its own, or within 3% of being so, is left out, which leaves
+// room between two colors for the sheet to get from one to the other.
+const SERIES_STOPS = ["point", "disc"];
+const seriesRadius = stop => state.seriesStops === "disc" ? STOP_RADIUS + (FULL_SPREAD - STOP_RADIUS) * stop.spread / 100 : 0;
+const ringCount = radius => clamp(Math.round(2 * Math.PI * radius / 0.015), 8, 48);
+const SECOND_RING = 0.03;
+
+// Where each stop is in the series' box, folded into it, and whether that moved it; and with discs, after each stop's
+// own place, those of its ring. Where stops share a place, the last one is used.
 function seriesPlaces() {
     const [sx, sy] = boxScale();
     const { size, origin } = seriesBox();
     const places = [];
-    state.stops.forEach((stop, i) => {
-        const raw = [stop.p[0] * sx + origin[0], stop.p[1] * sy + origin[1]];
+    const add = (raw, stop, ring) => {
         const position = [folded(raw[0], size[0]), folded(raw[1], size[1])];
         const existing = places.findIndex(place => place.position[0] === position[0] && place.position[1] === position[1]);
         if (existing >= 0)
             places.splice(existing, 1);
-        places.push({ position, stop: i, moved: Math.hypot(position[0] - raw[0], position[1] - raw[1]) > 1e-9 });
+        places.push({ position, stop, ring, moved: Math.hypot(position[0] - raw[0], position[1] - raw[1]) > 1e-9 });
+    };
+    state.stops.forEach((stop, i) => {
+        const center = [stop.p[0] * sx + origin[0], stop.p[1] * sy + origin[1]];
+        add(center, i, false);
+        const radius = seriesRadius(stop);
+        const count = radius ? ringCount(radius) : 0;
+        const rings = radius >= SECOND_RING ? [[radius, 0], [radius * (1 - 2 * Math.PI / count), 0.5]] : [[radius, 0]];
+        for (const [reach, turn] of rings) {
+            for (let k = 0; k < count; ++k) {
+                const angle = 2 * Math.PI * (k + turn) / count;
+                const raw = [center[0] + reach * Math.cos(angle), center[1] + reach * Math.sin(angle)];
+                const nearer = state.stops.some((other, j) => j !== i
+                    && Math.hypot(raw[0] - other.p[0] * sx - origin[0], raw[1] - other.p[1] * sy - origin[1]) < reach + SECOND_RING);
+                if (!nearer)
+                    add(raw, i, true);
+            }
+        }
     });
     return { size, origin, places };
 }
@@ -870,7 +902,7 @@ function fitSeries(colors) {
     const count = places.length;
     const result = {
         size, origin, places: places.map(place => place.position), stops: places.map(place => place.stop),
-        moved: places.map(place => place.moved), weights: places.map(() => [0, 0, 0, 0]), constant: [0, 0, 0, 0],
+        moved: places.map(place => place.moved), rings: places.map(place => place.ring), weights: places.map(() => [0, 0, 0, 0]), constant: [0, 0, 0, 0],
         tension: state.tension,
     };
     if (!count)
@@ -942,7 +974,7 @@ function tableColor(table, cosines, cut, [u, v]) {
 // once for each change to the stops, the box, its edges, the space or the table's size.
 let fittedSeries = null;
 function currentSeries() {
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space, seriesBox(), state.cosines, state.tension]);
+    const key = JSON.stringify([state.stops, state.width, state.height, state.space, seriesBox(), state.cosines, state.tension, state.seriesStops]);
     if (fittedSeries?.key !== key) {
         const series = fitSeries(stopColors());
         fittedSeries = { key, series, table: seriesTable(series, state.cosines) };
@@ -1446,7 +1478,7 @@ const MODEL_ABOUT = {
     series: {
         note: "The same stiff sheet as the thin plate spline (∆²u = 0), in a box whose edges are mirrors, so the sheet meets each edge flat. Such a sheet is a sum of the cosines that fit the box, and a stop's pull on it has a known amount of each, so the answer can be written down: a small solve for the stops' weights, as the spline has, then a table of cosines, added up here at every pixel. The whole series has no end, but its cosines shrink so fast that a small table is enough. Tension, in Settings, makes the sheet a stretched skin as well (∆²u − τ²∆u = 0): near a stop it's still the stiff sheet, and further than 1/τ away it's the harmonic model's skin, so it goes less far past the stops' colors and each stop shows more as a spot.",
         pros: ["A formula, so every engine can match, to a stated tolerance", "As smooth as the spline", "Ends at the box's edges, so it stays bounded and overshoots less", "No special cases: one stop, stops on a line and stops outside the box all work", "Drawing cost doesn't grow with the number of stops"],
-        cons: ["Still overshoots between and past the stops", "Depends on the box: the same stops in a box of another shape give other colors", "The table is cut off somewhere, which shows most at the stops", "Every stop affects the whole box", "As written here, no spread, no lines, and no edges but mirrors"],
+        cons: ["Still overshoots between and past the stops", "Depends on the box: the same stops in a box of another shape give other colors", "The table is cut off somewhere, which shows most at the stops", "Every stop affects the whole box", "As written here, no lines, no edges but mirrors, and a spread only as a ring of points"],
         source: "The textbook series for a rectangular plate: Navier's double trigonometric series (1820), with cosines for edges that stay flat in place of his sines for edges that are pinned, and one of its two sums in closed form, as in Lévy's single series (1899). It's the model Finch, Snyder and Hoppe solve on a grid, in a box with mirrored edges.",
         spec: "A spec would define the formula, that the box's edges are mirrors, what a stop outside the box does (here it's mirrored in, or the series' box grows to take it in), and how near a drawing has to come to the whole series. Nothing depends on a grid.",
     },
@@ -1477,7 +1509,7 @@ const MODEL_ABOUT = {
 
 const VIEW_NOTES = {
     gradient: "The gradient each model draws from the same stops.",
-    holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The thin plate spline, the biharmonic series and the weighted average have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box. Set Grid to 128 to see the texels.",
+    holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The thin plate spline, the biharmonic series and the weighted average have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box, and with Stops hold set to A disc, the points of its ring as well, which its box shows as dots. Set Grid to 128 to see the texels.",
     gamut: "Hatching marks where the colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The thin plate spline keeps its slope past the stops, across the whole plane, so it goes furthest. The biharmonic model does the same but ends at the box. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to, and the weighted average is an average of the stops' colors themselves. In oklab, a mix of two colors inside sRGB can also fall outside it, in any model.",
     isolines: "Lines of equal lightness, every 0.025 of Oklab L. The thin plate spline's and the biharmonic model's bend smoothly through and around the stops, since their slopes are continuous; the spline's run on past the box as they are, and the biharmonic model's turn to meet a mirrored edge squarely. The harmonic model's ring each stop tightly and kink around it. The weighted average's ring each stop too, and nowhere go past the lightest or darkest stop.",
     influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's and the weighted average's stay between 0 and 1. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. The thin plate spline's grows without limit away from the stops.",
@@ -1607,6 +1639,24 @@ function drawReflections(ctx, toPixels) {
     }
 }
 
+// With discs, the points of each stop's ring, where the series holds the stop's color too: a dot for each.
+function drawRings(ctx, toPixels) {
+    const { series } = currentSeries();
+    const [sx, sy] = boxScale();
+    series.places.forEach(([x, y], i) => {
+        if (!series.rings[i])
+            return;
+        const at = toPixels([(x - series.origin[0]) / sx, (y - series.origin[1]) / sy]);
+        ctx.beginPath();
+        ctx.arc(...at, 1.5, 0, 2 * Math.PI);
+        ctx.fillStyle = "#fff";
+        ctx.fill();
+        ctx.lineWidth = 0.75;
+        ctx.strokeStyle = "#000";
+        ctx.stroke();
+    });
+}
+
 // The series' table in place of its gradient: a cell for each cosine, m across and n down, the darker the more of
 // it there is in any of the color's components, each as a part of its usual range. Black is the most of any cosine,
 // and white a millionth of that or less. The first cell is the constant, in its color; the chosen cosine's is ringed.
@@ -1692,7 +1742,7 @@ function drawMirrors(ctx, size) {
 }
 
 // Whether a box's model has a use for a stop's spread.
-const hasSpread = view => view.model === "biharmonic" || view.model === "harmonic";
+const hasSpread = view => view.model === "biharmonic" || view.model === "harmonic" || (view.model === "series" && state.seriesStops === "disc");
 
 // Each stop as a swatch of its color, and the selected stop's spread as a dashed circle.
 function drawOverlay(view) {
@@ -1715,14 +1765,16 @@ function drawOverlay(view) {
     drawSplineParts(view, ctx, size);
     if (!state.showStops)
         return;
-    if (view.model === "series")
+    if (view.model === "series") {
         drawReflections(ctx, toPixels);
+        drawRings(ctx, toPixels);
+    }
 
     const selected = selection !== null ? state.stops[selection] : null;
     if (selected && hasSpread(view)) {
         const [sx, sy] = boxScale();
         const at = toPixels(selected.p);
-        const radius = spreadRadius(selected);
+        const radius = view.model === "series" ? seriesRadius(selected) : spreadRadius(selected);
         ctx.beginPath();
         ctx.ellipse(...at, radius / sx * size[0], radius / sy * size[1], 0, 0, 2 * Math.PI);
         ctx.setLineDash([5, 4]);
@@ -1778,7 +1830,7 @@ function hitTest(view, point) {
     if (selection !== null && state.stops[selection] && hasSpread(view)) {
         const stop = state.stops[selection];
         const [sx, sy] = boxScale();
-        const radius = spreadRadius(stop);
+        const radius = view.model === "series" ? seriesRadius(stop) : spreadRadius(stop);
         const offset = subtract(point, toPixels(stop.p));
         // How far out the point is, as a fraction of the circle's radius in that direction.
         const reach = Math.hypot(offset[0] / (radius / sx * size[0]), offset[1] / (radius / sy * size[1]));
@@ -1941,6 +1993,8 @@ function updateControls() {
     $("limitRow").hidden = !state.models.includes("spline") && !state.models.includes("series");
     $("outside").value = state.outside;
     $("outsideRow").hidden = !state.models.includes("series");
+    $("seriesStops").value = state.seriesStops;
+    $("seriesStopsRow").hidden = !state.models.includes("series");
     $("tension").value = String(state.tension);
     $("tensionRow").hidden = !state.models.includes("series");
     $("cutRow").hidden = state.view !== "partial";
@@ -2053,6 +2107,10 @@ $("power").addEventListener("change", () => {
 });
 $("limit").addEventListener("change", () => {
     state.limit = $("limit").value;
+    changed();
+});
+$("seriesStops").addEventListener("change", () => {
+    state.seriesStops = $("seriesStops").value;
     changed();
 });
 $("tension").addEventListener("change", () => {
@@ -2204,7 +2262,7 @@ function cssText() {
     if (model === "spline")
         return splineCSS();
     // The series is the biharmonic model, and it and the average have nothing for a spread to do.
-    const grid = model === "biharmonic" || model === "harmonic";
+    const grid = model === "biharmonic" || model === "harmonic" || (model === "series" && state.seriesStops === "disc");
     return `background-image: freeform-gradient(${[`${model === "series" ? "biharmonic" : model} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid))].join(",\n    ")});`;
 }
 
@@ -2289,7 +2347,11 @@ function seriesText() {
     const labels = sheetHeights(state.space).map(height => height.short);
     const digits = value => Math.abs(value) >= 100 ? 1 : Math.abs(value) >= 10 ? 2 : 3;
     const row = (name, values) => [name, ...values.map(value => (value < 0 ? "−" : "") + Math.abs(value).toFixed(digits(value)))].join("\t");
-    const outside = series.stops.filter((_, i) => series.moved[i]).map(stop => stop + 1);
+    const outside = series.stops.filter((_, i) => series.moved[i] && !series.rings[i]).map(stop => stop + 1);
+    // A stop's weights are its own place's and its ring's together.
+    const byStop = new Map();
+    series.stops.forEach((stop, i) => byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + series.weights[i][k])));
+    const ringed = series.rings.filter(ring => ring).length;
     const [sx, sy] = boxScale();
     const least = openEdges() ? 2 : 1;
     const grown = series.size[0] > least * sx + 1e-9 || series.size[1] > least * sy + 1e-9
@@ -2298,11 +2360,12 @@ function seriesText() {
         `The series, from ${cut} × ${cut} cosines${cut < cosines ? ` of the table's ${cosines} × ${cosines}` : ""}: cut off there, it's off the stops' colors by at most ${off.toPrecision(2)} at the stops, in the color's components.`
             + (outside.length ? ` Stop${outside.length > 1 ? "s" : ""} ${outside.join(" and ")} ${outside.length > 1 ? "are" : "is"} outside the series' box, and taken where its mirrors show ${outside.length > 1 ? "them" : "it"}.` : "")
             + (grown ? ` The series' box has grown to ${grown} of the box, to take in the stops outside it.` : "")
+            + (ringed ? ` Each stop holds a disc: its point and a ring of points around it, ${series.places.length} places in all, and a stop's weights here are those of its places together.` : "")
             + (series.tension ? ` With a tension of ${series.tension}, it's the harmonic model's skin further from a stop than ${(100 / series.tension).toPrecision(2)}% of the box's shorter side.` : "")
             + " Its constant and the stops' weights:",
         ["", ...labels].join("\t"),
         row("c", series.constant),
-        ...series.weights.map((weight, i) => row(`w${series.stops[i] + 1}`, weight)),
+        ...[...byStop].map(([stop, weight]) => row(`w${stop + 1}`, weight)),
     ].join("\n");
 }
 
@@ -2377,7 +2440,7 @@ function shareSplines() {
 // four stops to a fit.
 let fittedSeriesShares = null;
 function shareTables() {
-    const key = JSON.stringify([state.stops.map(stop => stop.p), state.width, state.height, seriesBox(), state.cosines, state.tension]);
+    const key = JSON.stringify([state.stops.map(stop => [stop.p, stop.spread]), state.width, state.height, seriesBox(), state.cosines, state.tension, state.seriesStops]);
     if (fittedSeriesShares?.key !== key) {
         const tables = [];
         for (let first = 0; first < state.stops.length; first += 4)

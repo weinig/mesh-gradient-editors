@@ -183,11 +183,54 @@ from mixing in srgb and isn't overshoot:
   gets slightly worse. At 8 more than half the presets are still over 0.02, and at 16 three are. That's a length
   of a sixteenth of the box's shorter side, less than the stops are apart.
 - **By then each stop is a spot.** Further than 1/τ from every stop the skin has nothing to hold it but points, and
-  a point can't hold a skin: the color there falls back to the box's average. Drawn from the formula in srgb, the
-  spread of the box's colors about their average is 91% of what it was at 8 for "Six stops", 82% at 16 and 63% at
-  64, and for "Scattered sunset" 84%, 74% and 56%. At 16 every stop is a soft dot on a muted ground.
-- **So there's no good middle.** The tension that removes the overshoot is past the one that keeps the gradient.
-  The harmonic grid avoids the same end only because its stops hold discs, not points.
+  a point can't hold a skin: the color there falls back toward the box's average. At 16 every stop is a soft dot
+  on a muted ground. How muted is in the next table's third number.
+- **It's still well short of the harmonic grid.** The harmonic grid's colors are the nearest their average of any
+  model here. With points and a tension of 16 the series' are half again as far from it, in all but two presets.
+
+## Tension with stops that hold a disc
+
+The editor's Stops hold setting, for the series, gives each stop a disc out to its spread, 1% of the box's shorter
+side at the least, as the grid models have. The series has only points, so a disc is the stop's point and a ring
+of points around it, about 1.5% apart, all its color; a disc of 3% or more has a second ring one step in, which
+holds the slope across the rim, and a sheet held level all round is level inside. Where discs overlap each keeps
+its own side.
+
+Interpolating in oklab, with discs: how far past the stops' colors, the share outside sRGB, and how far the box's
+colors are from their average as a share of the harmonic grid's.
+
+| Preset | None | 1 | 2 | 4 | 8 | 16 | 32 | 64 | Harmonic grid |
+|---|---|---|---|---|---|---|---|---|---|
+| Four stops | 0.033, 23%, 189% | 0.032, 23%, 188% | 0.030, 21%, 186% | 0.023, 14%, 181% | 0.004, 5%, 168% | 0, 0%, 150% | 0.001, 0%, 133% | 0.002, 0%, 119% | 0, 0%, 100% |
+| Three stops | 0.029, 10%, 207% | 0.028, 9%, 206% | 0.027, 8%, 203% | 0.021, 5%, 195% | 0.005, 0%, 179% | 0, 0%, 157% | 0.001, 0%, 137% | 0.002, 0%, 122% | 0, 0%, 100% |
+| Six stops | 0.029, 0%, 173% | 0.029, 0%, 173% | 0.028, 0%, 172% | 0.026, 0%, 169% | 0.016, 0%, 162% | 0.001, 0%, 148% | 0.001, 0%, 132% | 0.003, 0%, 120% | 0, 0%, 100% |
+| Scattered sunset | 0.011, 7%, 190% | 0.011, 6%, 189% | 0.011, 4%, 187% | 0.011, 0%, 181% | 0.009, 0%, 168% | 0.003, 0%, 150% | 0.002, 0%, 133% | 0.003, 0%, 120% | 0, 0%, 100% |
+| Two stops close together | 0.439, 43%, 747% | 0.395, 42%, 721% | 0.289, 38%, 659% | 0.074, 16%, 520% | 0.013, 0%, 357% | 0.006, 0%, 242% | 0.009, 0%, 177% | 0.014, 0%, 141% | 0, 0%, 100% |
+| Stops on a line | 0.041, 16%, 191% | 0.040, 15%, 189% | 0.038, 13%, 186% | 0.029, 9%, 177% | 0.007, 0%, 163% | 0.001, 0%, 145% | 0.001, 0%, 130% | 0.003, 0%, 118% | 0, 0%, 100% |
+| Stops in one corner | 0.085, 48%, 322% | 0.067, 47%, 309% | 0.034, 43%, 282% | 0.026, 33%, 239% | 0.022, 22%, 200% | 0.009, 1%, 171% | 0.002, 0%, 147% | 0.003, 0%, 128% | 0, 0%, 100% |
+| Spread | 0.090, 2%, 136% | 0.090, 2%, 136% | 0.089, 2%, 135% | 0.089, 2%, 132% | 0.086, 2%, 126% | 0.077, 1%, 118% | 0.059, 1%, 111% | 0.035, 0%, 106% | 0, 0%, 100% |
+| Opacity | 0.280, 78%, 220% | 0.282, 77%, 219% | 0.270, 77%, 216% | 0.230, 75%, 207% | 0.114, 56%, 189% | 0.008, 0%, 166% | 0, 0%, 143% | 0.001, 0%, 125% | 0, 0%, 100% |
+| A color wheel | 0.048, 96%, 163% | 0.047, 96%, 163% | 0.043, 96%, 162% | 0.032, 96%, 160% | 0.006, 93%, 154% | 0.001, 69%, 143% | 0.002, 27%, 130% | 0.004, 6%, 118% | 0, 0%, 100% |
+| Stops just outside the box | 0.012, 23%, 212% | 0.012, 23%, 211% | 0.011, 22%, 210% | 0.008, 17%, 204% | 0.001, 8%, 191% | 0.001, 0%, 171% | 0.001, 0%, 153% | 0.002, 0%, 139% | 0, 0%, 100% |
+| Thin box | 0.025, 24%, 141% | 0.023, 20%, 139% | 0.018, 16%, 136% | 0.008, 10%, 130% | 0, 0%, 123% | 0, 0%, 116% | 0, 0%, 110% | 0, 0%, 106% | 0, 0%, 100% |
+| Missing components | 0.020, 43%, 191% | 0.020, 43%, 190% | 0.020, 42%, 187% | 0.018, 40%, 179% | 0.011, 35%, 165% | 0.001, 24%, 148% | 0.002, 7%, 131% | 0.003, 2%, 119% | 0, 0%, 100% |
+| Finch et al., Figure 8: two points make a ramp | 0.055, 0%, 272% | 0.053, 0%, 269% | 0.047, 0%, 263% | 0.030, 0%, 245% | 0.002, 0%, 211% | 0.001, 0%, 175% | 0.002, 0%, 146% | 0.003, 0%, 126% | 0, 0%, 100% |
+
+- **Discs alone halve the overshoot,** as they do in the grid: "Four stops" 0.064 to 0.033, "Scattered sunset"
+  0.028 to 0.011.
+- **Discs and a tension of 16 have none to speak of:** under 0.01 in every preset but "Spread", and nothing
+  outside sRGB in all but four. At 8 it's under 0.025 in all but
+  "Spread" and "Opacity".
+- **And keep most of the gradient.** At 16 the colors are still about one and a half times as far from their
+  average as the harmonic grid's, and four fifths as far as with no tension ("Four stops": 150% against 189%). At 8
+  it's nine tenths.
+- **So this is a middle:** the series with small discs and a tension of 8 to 16. It's a formula, it's level at each
+  stop, it overshoots by less than shows, and it's between the biharmonic and the harmonic in how far a stop's
+  color carries.
+- **What's left.** "Spread" stays at 0.09 until the tension is high: its two discs overlap, and where each is cut
+  off its rim isn't held level. Past 16 a little overshoot comes back, mostly 0.002 to 0.004, from the ring being points
+  and the table being cut off at 64 cosines. And the ring is a stand-in: nine places a stop, each pair of which is
+  a sum of its own, so the solve grows.
 
 ## What it doesn't cover
 
@@ -198,5 +241,6 @@ here weighs that against the overshoot.
 Limits that aren't component by component: gamut mapping in place of clamping, or a limit on the color as it's
 drawn. And limiting the biharmonic grid, which has no setting for it.
 
-Tension with stops that hold a disc, which is what would keep the color between the stops: the series has no
-spread. And a tension that differs from place to place.
+A disc held as a disc, not as a ring of points: a pull spread around its rim, as `../lines` tried for a line. A
+tension that differs from place to place. And how the tensioned series looks beside the others, which the numbers
+here only stand in for.

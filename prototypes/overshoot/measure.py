@@ -111,15 +111,18 @@ def main():
     tense = [row for row in rows if "tension" in row]
     by = {(row["preset"], row["model"]): row for row in rows}
     tensions = list(tense[0]["tension"]) if tense else []
-    print("The series with tension: how far past the stops' colors, and the share outside sRGB. The harmonic grid's for"
-          " comparison:\n")
-    print("| Preset | None | " + " | ".join(tensions) + " | Harmonic grid |")
-    print("|---|---|" + "---|" * len(tensions) + "---|")
-    cell = lambda entry: f"{entry['worst']:.3f}, {100 * entry['outside']:.0f}%"
-    for row in tense:
-        cells = [cell(row)] + [cell(row["tension"][tension]) for tension in tensions] + [cell(by[row["preset"], "harmonic"])]
-        print(f"| {row['preset']} | " + " | ".join(cells) + " |")
-
+    for title, key in (("its stops points", "tension"), ("its stops discs", "discs")):
+        print(f"The series with tension, {title}: how far past the stops' colors, the share outside sRGB, and how far its"
+              " colors are from their average as a share of the harmonic grid's. The harmonic grid's for comparison:\n")
+        print("| Preset | None | " + " | ".join(tensions) + " | Harmonic grid |")
+        print("|---|---|" + "---|" * len(tensions) + "---|")
+        for row in tense:
+            level = by[row["preset"], "harmonic"]["spread"]
+            cell = lambda entry: f"{entry['worst']:.3f}, {100 * entry['outside']:.0f}%, {100 * entry['spread'] / level:.0f}%" if level else "0"
+            first = row if key == "tension" else row[key]["0"]
+            cells = [cell(first)] + [cell(row[key][tension]) for tension in tensions] + [cell(by[row["preset"], "harmonic"])]
+            print(f"| {row['preset']} | " + " | ".join(cells) + " |")
+        print()
 
 if __name__ == "__main__":
     main()

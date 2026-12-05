@@ -25,6 +25,14 @@
                 </select>
                 <span class="note">for the spline and the series</span>
             </div>
+            <div id="seriesStopsRow" class="row" title="What a stop holds in the biharmonic series. A point: its point alone, with the slope there left free. A disc: out to its spread, at least 1% of the box's shorter side, as in the grid models. The series has only points to hold, so the disc is the stop's point and a ring of points around it, all its color, and the stiff sheet between them is all but level. With a disc a stop has a size, which is what lets it hold the sheet under tension.">
+                <label for="seriesStops">Stops hold</label>
+                <select id="seriesStops">
+                    <option value="point">A point</option>
+                    <option value="disc">A disc</option>
+                </select>
+                <span class="note">for the series</span>
+            </div>
             <div id="tensionRow" class="row" title="How much the biharmonic series' sheet is also a stretched skin: ∆²u − τ²∆u = 0, each cosine divided by λ(λ + τ²) in place of λ². The number is τ times the box's shorter side. Nearer a stop than one over it, the sheet is as stiff as with none, so the color is still level at the stop; further away it's the harmonic model's skin, which can't go past the stops' colors. More tension overshoots less, and shows each stop more as a spot.">
                 <label for="tension">Tension</label>
                 <select id="tension">
