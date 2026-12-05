@@ -85,13 +85,25 @@ test("the biharmonic grid settles on the series as it gets finer", async t => {
     set("edges", "mirrored");
     set("stopSize", "texel");
     await preset("Scattered sunset");
-    await showEvery();
+    // Only the two boxes, so that each is wide enough for a grid of 512.
+    state.models = ["series", "biharmonic"];
+    changed();
+    await sleep(400);
+    // At the same places in both boxes: their grids can differ by a row.
     const apart = async resolution => {
         set("resolution", resolution);
-        return difference((await grab(SERIES)).values, (await grab(box("biharmonic"))).values);
+        const series = await grab(SERIES), grid = await grab(box("biharmonic"));
+        let worst = 0;
+        for (let i = 0.5; i < 150; ++i) {
+            for (let j = 0.5; j < 100; ++j)
+                worst = Math.max(worst, difference(sampleReadout(series, [i / 150, j / 100]), sampleReadout(grid, [i / 150, j / 100])));
+        }
+        return worst;
     };
     const coarse = await apart("128"), fine = await apart("512");
-    t.below(fine, 0.004, "at 512 texels, the worst difference from the series");
+    // The grid's solve is in single precision in a fixed number of steps: from 0.001 to 0.007 here, as the box's
+    // size and so the grid's rows change.
+    t.below(fine, 0.012, "at 512 texels, the worst difference from the series");
     t.below(fine, coarse, `and less than at 128 (${coarse.toFixed(5)})`);
     await sleep(300);
     t.ok(/At most [\d.e-]+ from the biharmonic series/.test(views[box("biharmonic")].numbers.textContent), "the grid's numbers say how far it is from the series");
@@ -229,4 +241,45 @@ test("a new stop takes the series' color there when the spline isn't shown", asy
     t.equal(state.stops.length, 5, "a stop is added");
     const after = seriesColorAt([0.3, 0.6]);
     t.below(Math.max(...before.map((v, k) => Math.abs(v - after[k]))), 0.01, "and the series elsewhere moves by");
+});
+
+test("with The box grows, the series takes a stop outside the box where it is", async t => {
+    set("space", "srgb");
+    set("numbers", true);
+    await preset("Stops just outside the box");
+    const mirrored = seriesHere();
+    t.equal(mirrored.series.moved.filter(moved => moved).length, 2, "mirrored in, two stops are moved");
+    set("outside", "grow");
+    const grown = seriesHere();
+    t.equal(grown.series.moved.filter(moved => moved).length, 0, "with a box that grows, none is");
+    // The magenta stop is 4% past the right side and the green one 6% past the left: of a box 1.5 by 1.
+    t.below(Math.abs(grown.series.size[0] - 1.5 * 1.1) + Math.abs(grown.series.size[1] - 1), 1e-9, "the series' box takes them in");
+    t.below(Math.abs(grown.series.origin[0] - 0.09) + Math.abs(grown.series.origin[1]), 1e-9, "with the gradient box inside it");
+    t.above(difference(mirrored.table, grown.table), 0.01, "and the gradient is another");
+    const readout = await grab(SERIES);
+    let worst = 0;
+    for (let y = 3; y < readout.height; y += 7) {
+        for (let x = 3; x < readout.width; x += 7) {
+            const color = tableColor(grown.table, state.cosines, state.cosines, seriesFraction([(x + 0.5) / readout.width, (y + 0.5) / readout.height]));
+            for (let k = 0; k < 4; ++k)
+                worst = Math.max(worst, Math.abs(readout.values[4 * (y * readout.width + x) + k] - color[k]));
+        }
+    }
+    t.below(worst, 1e-4, "the box is the grown series' table at each texel");
+    await sleep(300);
+    t.ok(/The series' box has grown to 110% × 100% of the box/.test(views[SERIES].numbers.textContent), "which the numbers say");
+    set("splineDrawing", "pixel");
+    await sleep(600);
+    const pixel = await drawnPixels(views[SERIES].renderer);
+    set("splineDrawing", "grid");
+    await sleep(600);
+    const grid = await drawnPixels(views[SERIES].renderer);
+    let apart = 0;
+    for (let i = 0; i < pixel.length; ++i)
+        apart += Math.abs(pixel[i] - grid[i]) > 4;
+    t.below(apart / (pixel.length / 4), 1e-3, "drawn at every pixel as from the grid: the share of pixels more than 4 8-bit steps apart");
+    set("edges", "open");
+    t.equal(seriesHere().series.size.join(), "3,2", "with open edges the bigger box already takes the stops in");
+    await sleep(500);
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
 });

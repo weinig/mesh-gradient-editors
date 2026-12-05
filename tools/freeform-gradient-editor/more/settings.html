@@ -1,5 +1,5 @@
-            <h3 id="splineHeading" title="These only change the thin plate spline and the biharmonic series, which have no grid.">Thin plate spline and biharmonic series</h3>
-            <div id="splineDrawingRow" class="row" title="How the thin plate spline's and the biharmonic series' gradients are drawn. At every pixel: the formula itself, worked out afresh at each pixel, as WebKit draws freeform-gradient(). From the grid: the formula at each texel of the grid the other models solve on, filtered up to the box as theirs are, so the boxes are compared like for like. The visualizations, the cross-section, 3D and the numbers read the grid either way.">
+            <h3 id="splineHeading" title="These only change the thin plate spline, the biharmonic series and the weighted average, which are formulas and have no grid.">Models that are formulas</h3>
+            <div id="splineDrawingRow" class="row" title="How the thin plate spline's, the biharmonic series' and the weighted average's gradients are drawn. At every pixel: the formula itself, worked out afresh at each pixel, as WebKit draws freeform-gradient(). From the grid: the formula at each texel of the grid the other models solve on, filtered up to the box as theirs are, so the boxes are compared like for like. The visualizations, the cross-section, 3D and the numbers read the grid either way.">
                 <label for="splineDrawing">Drawn</label>
                 <select id="splineDrawing">
                     <option value="pixel">At every pixel</option>
@@ -16,4 +16,21 @@
                 </select>
                 <span class="note">in the series' table</span>
             </div>
-            <h3 title="These only change the biharmonic and harmonic grids. The thin plate spline and the biharmonic series have no grid and no stop size, and the series' edges are always mirrors.">Biharmonic and harmonic grids</h3>
+            <div id="outsideRow" class="row" title="What the biharmonic series does with a stop outside the box. Mirrored in: the box's edges are mirrors, so the stop counts as if it were where its reflection is inside; dragged out past an edge, its effect turns back. The box grows: the series is worked out for the least box that holds the gradient box and every stop, and only the gradient box is drawn, so the stop acts from where it is. Then the mirrors are at the bigger box's edges, the gradient no longer meets the real edges flat on that side, and the table's cosines are spread over the bigger box.">
+                <label for="outside">Stops outside</label>
+                <select id="outside">
+                    <option value="mirror">Mirrored in</option>
+                    <option value="grow">The box grows</option>
+                </select>
+                <span class="note">for the series</span>
+            </div>
+            <div id="powerRow" class="row" title="The power the weighted average raises each stop's distance to. With 1 a stop's color comes to a point, creased, as the harmonic model's does. Over 1 the color is level at the stop, and the higher the power the wider the level spot and the sharper the change between stops: at 4 it's nearly a patchwork.">
+                <label for="power">Average by</label>
+                <select id="power">
+                    <option value="1">1 / distance</option>
+                    <option value="2">1 / distance²</option>
+                    <option value="3">1 / distance³</option>
+                    <option value="4">1 / distance⁴</option>
+                </select>
+            </div>
+            <h3 title="These only change the biharmonic and harmonic grids. The models that are formulas have no grid and no stop size; the series' edges are always mirrors, and the spline and the average have none.">Biharmonic and harmonic grids</h3>

@@ -418,6 +418,7 @@ input.percent { width: 64px; }
                 <button data-model="series">Biharmonic series</button>
                 <button data-model="biharmonic">Biharmonic grid</button>
                 <button data-model="harmonic">Harmonic grid</button>
+                <button data-model="average">Weighted average</button>
             </div>
             <button id="aboutButton" title="Show how each model works, its pros and cons, where it comes from, and what a spec would need, under each box.">About the models</button>
         </div>
@@ -510,6 +511,28 @@ input.percent { width: 64px; }
                     <p class="note modelSpec"></p>
                 </div>
             </figure>
+            <figure class="view" data-model="average">
+                <div class="stage checkerboard">
+                    <canvas class="gpu"></canvas>
+                    <canvas class="overlay"></canvas>
+                </div>
+                <figcaption><b>Weighted average</b><span class="note">An average of the stops' colors, each weighted by how near it is: a formula that can't overshoot, but flat at every stop, with no slope carried past them.</span></figcaption>
+                <p class="numbers note" hidden></p>
+                <canvas class="plot" hidden></canvas>
+                <canvas class="sheet" hidden></canvas>
+                <div class="modelAbout" hidden>
+                    <h4>How it works</h4>
+                    <p class="note modelNote"></p>
+                    <h4>Pros</h4>
+                    <ul class="note modelPros"></ul>
+                    <h4>Cons</h4>
+                    <ul class="note modelCons"></ul>
+                    <h4>Where it comes from</h4>
+                    <p class="note modelSource"></p>
+                    <h4>What a spec would need</h4>
+                    <p class="note modelSpec"></p>
+                </div>
+            </figure>
         </div>
     </div>
     <aside>
@@ -556,8 +579,8 @@ input.percent { width: 64px; }
             <div class="row">
                 <label><input type="checkbox" id="showStops" checked> Show the stops</label>
             </div>
-            <h3 id="splineHeading" title="These only change the thin plate spline and the biharmonic series, which have no grid.">Thin plate spline and biharmonic series</h3>
-            <div id="splineDrawingRow" class="row" title="How the thin plate spline's and the biharmonic series' gradients are drawn. At every pixel: the formula itself, worked out afresh at each pixel, as WebKit draws freeform-gradient(). From the grid: the formula at each texel of the grid the other models solve on, filtered up to the box as theirs are, so the boxes are compared like for like. The visualizations, the cross-section, 3D and the numbers read the grid either way.">
+            <h3 id="splineHeading" title="These only change the thin plate spline, the biharmonic series and the weighted average, which are formulas and have no grid.">Models that are formulas</h3>
+            <div id="splineDrawingRow" class="row" title="How the thin plate spline's, the biharmonic series' and the weighted average's gradients are drawn. At every pixel: the formula itself, worked out afresh at each pixel, as WebKit draws freeform-gradient(). From the grid: the formula at each texel of the grid the other models solve on, filtered up to the box as theirs are, so the boxes are compared like for like. The visualizations, the cross-section, 3D and the numbers read the grid either way.">
                 <label for="splineDrawing">Drawn</label>
                 <select id="splineDrawing">
                     <option value="pixel">At every pixel</option>
@@ -574,7 +597,24 @@ input.percent { width: 64px; }
                 </select>
                 <span class="note">in the series' table</span>
             </div>
-            <h3 title="These only change the biharmonic and harmonic grids. The thin plate spline and the biharmonic series have no grid and no stop size, and the series' edges are always mirrors.">Biharmonic and harmonic grids</h3>
+            <div id="outsideRow" class="row" title="What the biharmonic series does with a stop outside the box. Mirrored in: the box's edges are mirrors, so the stop counts as if it were where its reflection is inside; dragged out past an edge, its effect turns back. The box grows: the series is worked out for the least box that holds the gradient box and every stop, and only the gradient box is drawn, so the stop acts from where it is. Then the mirrors are at the bigger box's edges, the gradient no longer meets the real edges flat on that side, and the table's cosines are spread over the bigger box.">
+                <label for="outside">Stops outside</label>
+                <select id="outside">
+                    <option value="mirror">Mirrored in</option>
+                    <option value="grow">The box grows</option>
+                </select>
+                <span class="note">for the series</span>
+            </div>
+            <div id="powerRow" class="row" title="The power the weighted average raises each stop's distance to. With 1 a stop's color comes to a point, creased, as the harmonic model's does. Over 1 the color is level at the stop, and the higher the power the wider the level spot and the sharper the change between stops: at 4 it's nearly a patchwork.">
+                <label for="power">Average by</label>
+                <select id="power">
+                    <option value="1">1 / distance</option>
+                    <option value="2">1 / distance²</option>
+                    <option value="3">1 / distance³</option>
+                    <option value="4">1 / distance⁴</option>
+                </select>
+            </div>
+            <h3 title="These only change the biharmonic and harmonic grids. The models that are formulas have no grid and no stop size; the series' edges are always mirrors, and the spline and the average have none.">Biharmonic and harmonic grids</h3>
             <div class="row" title="How many texels the grid has along its longer side, at most. The grid is never finer than the box's pixels.">
                 <label for="resolution">Grid</label>
                 <select id="resolution">
@@ -626,7 +666,7 @@ input.percent { width: 64px; }
                 <button class="info" aria-controls="stopsNotes" title="About editing stops" aria-label="About editing stops" aria-expanded="false"></button>
             </div>
             <div id="stopsNotes" hidden>
-                <p class="note">Click a box to add a stop, in the color already there, and drag stops to move them, even a little outside the box. The arrow keys nudge the selected stop, Delete removes it, and Escape selects nothing. Drag a stop well clear of the box to remove it. Drag the dashed circle around a selected stop to change its spread, which the thin plate spline and the biharmonic series have no use for. In the series' box a stop outside the box has a ring where the box's mirrors show it, which is where the series takes it to be.</p>
+                <p class="note">Click a box to add a stop, in the color already there, and drag stops to move them, even a little outside the box. The arrow keys nudge the selected stop, Delete removes it, and Escape selects nothing. Drag a stop well clear of the box to remove it. Drag the dashed circle around a selected stop to change its spread, which the thin plate spline, the biharmonic series and the weighted average have no use for. In the series' box a stop outside the box has a ring where the box's mirrors show it, which is where the series takes it to be.</p>
             </div>
             <div class="chips">
                 <div id="stopList" class="chipList"></div>
@@ -756,7 +796,7 @@ input.percent { width: 64px; }
             </div>
             <div id="panelNotes" hidden>
                 <p id="crossSectionNote" class="note"><b>Cross-section.</b> The color's red, green and blue along the dashed line from A to B, as encoded sRGB before it's clipped. Where they go past 0 or 1, in the shaded bands, the color is clipped. The bars along the bottom show how firmly the stops hold each point. <span id="sectionDrag"></span></p>
-                <p id="sheetNote" class="note"><b>3D.</b> One component as a height over the box. The thin plate spline is a stiff sheet through the stops that runs on past the box. The biharmonic model is the same sheet ending at the box's edges, as a series of cosines or solved on a grid, and the harmonic model is a membrane pinned at the stops: it rises to a sharp peak or dips to a pit at each one. Drag to turn it.</p>
+                <p id="sheetNote" class="note"><b>3D.</b> One component as a height over the box. The thin plate spline is a stiff sheet through the stops that runs on past the box. The biharmonic model is the same sheet ending at the box's edges, as a series of cosines or solved on a grid, and the harmonic model is a membrane pinned at the stops: it rises to a sharp peak or dips to a pit at each one. The weighted average is neither: it's level at each stop and never above the highest or below the lowest. Drag to turn it.</p>
                 <p id="numbersNote" class="note"><b>Numbers.</b> Under each box: its grid, how many texels the stops hold, how much of it is outside the gamut and how far, and its range of lightness.</p>
             </div>
         </section>
@@ -5020,7 +5060,7 @@ function ring(cx, cy, r, colors) {
 const PRESETS = [
     {
         name: "Four stops",
-        note: "Four stops, one toward each corner. The thin plate spline and the biharmonic model nearly agree between them. Out past them the spline keeps its slope, and the biharmonic model's is turned flat at the box's edges unless Edges is Natural. The harmonic model never leaves the stops' colors, but rings each one.",
+        note: "Four stops, one toward each corner. The thin plate spline and the biharmonic model nearly agree between them. Out past them the spline keeps its slope, and the biharmonic model's is turned flat at the box's edges unless Edges is Natural. The harmonic model never leaves the stops' colors, but rings each one, and nor does the weighted average, which is flat at each.",
         state: {
             width: 600, height: 400,
             stops: [stop(0.2, 0.25, "#ff5f6d"), stop(0.8, 0.22, "#ffc371"), stop(0.25, 0.78, "#2193b0"), stop(0.78, 0.75, "#6dd5ed")],
@@ -5058,7 +5098,7 @@ const PRESETS = [
     },
     {
         name: "Two stops close together",
-        note: "A black and a white stop a short way apart. The thin plate spline carries the steep slope between them across the whole box, far darker than black on one side and brighter than white on the other: try Where it leaves the gamut, or a cross-section through both. The biharmonic model does less of that, and the harmonic model stays between them.",
+        note: "A black and a white stop a short way apart. The thin plate spline carries the steep slope between them across the whole box, far darker than black on one side and brighter than white on the other: try Where it leaves the gamut, or a cross-section through both. The biharmonic model does less of that, and the harmonic model and the weighted average stay between them.",
         state: {
             width: 600, height: 400,
             stops: [stop(0.45, 0.5, "#000000"), stop(0.55, 0.5, "#ffffff"), stop(0.1, 0.15, "#808080"), stop(0.9, 0.85, "#808080")],
@@ -5115,7 +5155,7 @@ const PRESETS = [
     },
     {
         name: "Stops just outside the box",
-        note: "The magenta and green stops are just outside the box, which CSS allows. The thin plate spline uses them wherever they are. The biharmonic series takes each as if it were where the box's mirrors show it, inside. With Mirrored or Natural edges the grid models end at the box, so a stop outside it holds nothing unless its disc reaches in. With Open or Free edges the grid reaches past the box and takes them in.",
+        note: "The magenta and green stops are just outside the box, which CSS allows. The thin plate spline uses them wherever they are. The biharmonic series takes each as if it were where the box's mirrors show it, inside, or with Stops outside set to The box grows, where it is, in a bigger box. With Mirrored or Natural edges the grid models end at the box, so a stop outside it holds nothing unless its disc reaches in. With Open or Free edges the grid reaches past the box and takes them in.",
         state: {
             width: 600, height: 400,
             stops: [stop(0.2, 0.3, "#ff3b30"), stop(0.7, 0.25, "#0a84ff"), stop(0.45, 0.78, "#ffd60a"), stop(1.04, 0.55, "#e040fb"), stop(-0.06, 0.92, "#30d158")],
@@ -5147,7 +5187,7 @@ const PRESETS = [
     },
     {
         name: "Finch et al., Figure 8: two points make a ramp",
-        note: "After Figure 8 of the thin-plate spline paper, without its curve: two points alone give a straight ramp across the whole box. The thin plate spline is that ramp exactly. This sets Edges to Natural and Stops hold to One texel, as the paper has them, so the biharmonic grid is the same ramp when it's shown; they stay set when you choose another preset. With Mirrored edges or discs its ramp flattens toward the sides, as the biharmonic series' does. The harmonic model only rings each stop.",
+        note: "After Figure 8 of the thin-plate spline paper, without its curve: two points alone give a straight ramp across the whole box. The thin plate spline is that ramp exactly. This sets Edges to Natural and Stops hold to One texel, as the paper has them, so the biharmonic grid is the same ramp when it's shown; they stay set when you choose another preset. With Mirrored edges or discs its ramp flattens toward the sides, as the biharmonic series' does. The harmonic model only rings each stop, and the weighted average makes a step between them, not a ramp.",
         state: {
             width: 500, height: 500,
             stops: [stop(0.3, 0.5, "#4d4d4d"), stop(0.8, 0.5, "#f2f2f2")],
@@ -5164,7 +5204,7 @@ const PRESET_KEYS = ["stops"];
 const TWO_SIDED_LINES = false;
 const DEFAULT_PRESET = 0;
 // The boxes shown to start with: the biharmonic model as its series, not as its grid.
-EXTRA.defaultModels = ["spline", "series", "harmonic"];
+EXTRA.defaultModels = ["spline", "series", "harmonic", "average"];
 
 // A preset, and the page as it opens, start with the first stop selected.
 function resetEditing() {
@@ -5252,6 +5292,10 @@ function acceptsState(data) {
     if (!SPLINE_DRAWINGS.includes(data.splineDrawing))
         data.splineDrawing = "pixel";
     data.normalization = !!data.normalization;
+    if (!SERIES_OUTSIDE.includes(data.outside))
+        data.outside = "mirror";
+    if (!AVERAGE_POWERS.includes(data.power))
+        data.power = 2;
     if (!SERIES_COSINES.includes(data.cosines))
         data.cosines = SERIES_MOST;
     data.cut = Number.isInteger(data.cut) ? clamp(data.cut, 1, SERIES_MOST) : 8;
@@ -5267,6 +5311,8 @@ function presetState(index) {
         stopSize: state?.stopSize ?? "disc",
         splineDrawing: state?.splineDrawing ?? "pixel",
         normalization: state?.normalization ?? false,
+        outside: state?.outside ?? "mirror",
+        power: state?.power ?? 2,
         cosines: state?.cosines ?? SERIES_MOST,
         cut: state?.cut ?? 8,
         wave: state?.wave ?? [2, 1],
@@ -5693,11 +5739,26 @@ function folded(v, length) {
     return turn > length ? 2 * length - turn : turn;
 }
 
-// The box the series is for, in units of the gradient box's shorter side: the gradient box, or with open edges one
-// twice its size with the gradient box in its middle. Natural edges have no series, so they're as mirrored.
+// What the series does with a stop outside its box: takes it where the box's mirrors show it, or grows its box to
+// take the stop in where it is.
+const SERIES_OUTSIDE = ["mirror", "grow"];
+
+// The box the series is for, in units of the gradient box's shorter side, and where in it the gradient box's corner
+// is: the gradient box, or with open edges one twice its size with the gradient box in its middle; and if the box
+// grows, the least box that has that and every stop in it. Only the gradient box is drawn. Natural edges have no
+// series, so they're as mirrored.
 function seriesBox() {
     const [sx, sy] = boxScale();
-    return openEdges() ? { size: [2 * sx, 2 * sy], origin: [0.5 * sx, 0.5 * sy] } : { size: [sx, sy], origin: [0, 0] };
+    const low = openEdges() ? [-0.5 * sx, -0.5 * sy] : [0, 0], high = openEdges() ? [1.5 * sx, 1.5 * sy] : [sx, sy];
+    if (state.outside === "grow") {
+        for (const stop of state.stops) {
+            [stop.p[0] * sx, stop.p[1] * sy].forEach((v, axis) => {
+                low[axis] = Math.min(low[axis], v);
+                high[axis] = Math.max(high[axis], v);
+            });
+        }
+    }
+    return { size: [high[0] - low[0], high[1] - low[1]], origin: [-low[0], -low[1]] };
 }
 
 // Where each stop is in the series' box, folded into it, and whether that moved it. Where stops share a place, the
@@ -5814,7 +5875,7 @@ function tableColor(table, cosines, cut, [u, v]) {
 // once for each change to the stops, the box, its edges, the space or the table's size.
 let fittedSeries = null;
 function currentSeries() {
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space, openEdges(), state.cosines]);
+    const key = JSON.stringify([state.stops, state.width, state.height, state.space, seriesBox(), state.cosines]);
     if (fittedSeries?.key !== key) {
         const series = fitSeries(stopColors());
         fittedSeries = { key, series, table: seriesTable(series, state.cosines) };
@@ -5859,10 +5920,12 @@ fn seriesColor(uv: vec2f) -> vec4f {
 }
 `;
 
-// Writes the series' color into each texel of a grid, at the texel's center. The grid is the series' box. A number
-// shown as the influence is has what's below 0 quartered, so that -1 is as blue as 1 is orange.
+// Writes the series' color into each texel of a grid, at the texel's center. The window is the part of the series'
+// box the grid covers, which is all of it unless the box has grown past the grid. A number shown as the influence is
+// has what's below 0 quartered, so that -1 is as blue as 1 is orange.
 const SERIES_SHADER = `
 struct Series {
+    window: vec4f,
     cosines: u32,
     cut: u32,
     balanced: u32,
@@ -5878,7 +5941,7 @@ fn seriesEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= size.x || id.y >= size.y) {
         return;
     }
-    var color = seriesColor((vec2f(id.xy) + 0.5) / vec2f(size));
+    var color = seriesColor(series.window.xy + (vec2f(id.xy) + 0.5) / vec2f(size) * series.window.zw);
     if (series.balanced == 1u && color.r < 0.0) {
         color = vec4f(color.rgb * 0.25, color.a);
     }
@@ -5915,7 +5978,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         super(device, options);
         const module = device.createShaderModule({ code: SERIES_SHADER });
         this.seriesPipeline = device.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "seriesEvaluate" } });
-        this.seriesUniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        this.seriesUniforms = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
         this.tableBuffer = null;
         const pixelModule = device.createShaderModule({ code: options.shader + SERIES_PIXEL_SHADER });
         this.pixelPipeline = device.createRenderPipeline({
@@ -5937,7 +6000,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         new Float32Array(display, 16, 4).set(gradient.window ?? [0, 0, 1, 1]);
         device.queue.writeBuffer(this.displayUniforms, 0, display);
         const uniforms = new ArrayBuffer(32);
-        new Float32Array(uniforms, 0, 4).set(gradient.shown ?? gradient.window ?? [0, 0, 1, 1]);
+        new Float32Array(uniforms, 0, 4).set(gradient.shown);
         new Uint32Array(uniforms, 16, 2).set([gradient.series.cosines, gradient.series.cut]);
         device.queue.writeBuffer(this.pixelUniforms, 0, uniforms);
         const pass = encoder.beginRenderPass({
@@ -5963,7 +6026,10 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
             this.fill(levels[0], [0, 0, 0, 0]);
         } else {
             const { cosines, cut, balanced } = gradient.series;
-            device.queue.writeBuffer(this.seriesUniforms, 0, new Uint32Array([cosines, cut, balanced ? 1 : 0, 0]));
+            const uniforms = new ArrayBuffer(32);
+            new Float32Array(uniforms, 0, 4).set(gradient.seriesGrid);
+            new Uint32Array(uniforms, 16, 4).set([cosines, cut, balanced ? 1 : 0, 0]);
+            device.queue.writeBuffer(this.seriesUniforms, 0, uniforms);
             this.tableBuffer = this.storageBuffer(this.tableBuffer, seriesTable(gradient.series, cosines));
             for (let index = 0; index < levels.length; index++) {
                 const level = levels[index];
@@ -5986,6 +6052,194 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
     }
 }
 MODEL_RENDERERS.series = SeriesRenderer;
+
+// MARK: - Weighted average
+
+// Inverse distance weighting, Shepard's: each point's color is the average of the stops' colors, each weighted by
+// one over its distance from the point to a power. The weights are all positive and the color is their average, so
+// it can't leave the stops' colors: it's here as the model that can't overshoot and still is a formula.
+
+// The powers the distance can be raised to.
+const AVERAGE_POWERS = [1, 2, 3, 4];
+
+// The stops as the average takes them: each its place, in units of the box's shorter side, then its color. Where
+// stops share a place, the last one is used.
+function averageCenters(colors) {
+    const [sx, sy] = boxScale();
+    const centers = [];
+    state.stops.forEach((stop, i) => {
+        const position = [stop.p[0] * sx, stop.p[1] * sy];
+        const existing = centers.findIndex(center => center[0] === position[0] && center[1] === position[1]);
+        if (existing >= 0)
+            centers.splice(existing, 1);
+        centers.push([...position, ...colors[i]]);
+    });
+    return { boxScale: [sx, sy], power: state.power, centers };
+}
+
+// The average's color at a point, 0 to 1 across and down the box: premultiplied, in the interpolation space.
+function averageColor({ boxScale: [sx, sy], power, centers }, p) {
+    const color = [0, 0, 0, 0];
+    let total = 0;
+    for (const [x, y, ...stop] of centers) {
+        const weight = Math.max((p[0] * sx - x) ** 2 + (p[1] * sy - y) ** 2, 1e-12) ** (-power / 2);
+        stop.forEach((v, k) => color[k] += weight * v);
+        total += weight;
+    }
+    return total ? color.map(v => v / total) : color;
+}
+
+// The average's color at a point in units of the box's shorter side. `uniforms` and `centers` name a shader's own.
+const averageShader = (uniforms, centers) => `
+fn averageColor(p: vec2f) -> vec4f {
+    var color = vec4f(0.0);
+    var total = 0.0;
+    for (var i = 0u; i < ${uniforms}.count; i++) {
+        let offset = p - ${centers}[i].position;
+        let weight = pow(max(dot(offset, offset), 1e-12), -0.5 * ${uniforms}.power);
+        color += ${centers}[i].color * weight;
+        total += weight;
+    }
+    return color / total;
+}
+`;
+
+// Writes the average's color into each texel of a grid, at the texel's center. The window is the part of the grid
+// the box takes up, which is all of it unless the edges are open.
+const AVERAGE_SHADER = `
+struct Average {
+    window: vec4f,
+    boxScale: vec2f,
+    power: f32,
+    count: u32,
+}
+struct AverageCenter {
+    position: vec2f,
+    color: vec4f,
+}
+@group(0) @binding(0) var<uniform> average: Average;
+@group(0) @binding(1) var<storage, read> averageCenters: array<AverageCenter>;
+@group(0) @binding(2) var averageOut: texture_storage_2d<rgba32float, write>;
+${averageShader("average", "averageCenters")}
+@compute @workgroup_size(8, 8)
+fn averageEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(averageOut);
+    if (id.x >= size.x || id.y >= size.y) {
+        return;
+    }
+    let uv = (vec2f(id.xy) + 0.5) / vec2f(size);
+    textureStore(averageOut, vec2<i32>(id.xy), averageColor((uv - average.window.xy) / average.window.zw * average.boxScale));
+}
+`;
+
+// Draws the average itself, at every pixel. Appended to the renderer's shader, for its vertex stage, toSRGB() and
+// ditherNoise().
+const AVERAGE_PIXEL_SHADER = `
+struct AveragePixel {
+    boxScale: vec2f,
+    power: f32,
+    count: u32,
+}
+struct AveragePixelCenter {
+    position: vec2f,
+    color: vec4f,
+}
+@group(0) @binding(30) var<uniform> averagePixel: AveragePixel;
+@group(0) @binding(31) var<storage, read> averagePixelCenters: array<AveragePixelCenter>;
+${averageShader("averagePixel", "averagePixelCenters")}
+@fragment
+fn averagePixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
+    let color = toSRGB(averageColor(input.uv * averagePixel.boxScale), display.space);
+    let encoded = saturate(color.rgb + (ditherNoise(input.position.xy) - 0.5) / 255.0);
+    return vec4<f32>(encoded * color.a, color.a);
+}
+`;
+
+// The weighted average as a model beside the others. It has nothing to solve at all: each texel of every level takes
+// the average's color at its center, and the gradient is drawn from the grid, or with `perPixel`, at every pixel.
+class AverageRenderer extends WebGPUFreeformGradientRenderer {
+    constructor(device, options) {
+        super(device, options);
+        const module = device.createShaderModule({ code: AVERAGE_SHADER });
+        this.averagePipeline = device.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "averageEvaluate" } });
+        this.averageUniforms = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        this.centerBuffer = null;
+        const pixelModule = device.createShaderModule({ code: options.shader + AVERAGE_PIXEL_SHADER });
+        this.pixelPipeline = device.createRenderPipeline({
+            layout: "auto",
+            vertex: { module: pixelModule, entryPoint: "freeformDisplayVertex" },
+            fragment: { module: pixelModule, entryPoint: "averagePixelFragment", targets: [{ format: options.format }] },
+            primitive: { topology: "triangle-list" },
+        });
+        this.pixelUniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    }
+
+    encode(encoder, view, width, height) {
+        const { device, gradient } = this;
+        // The centers are packed when the grid is filled, so the grid comes first.
+        if (!gradient?.perPixel || gradient.isEmpty || !this.centerBuffer || !this.solvedSize)
+            return super.encode(encoder, view, width, height);
+        const display = new ArrayBuffer(32);
+        new Uint32Array(display, 0, 4).set([gradient.space, gradient.outputIsDisplayP3 ?? 0, gradient.gamutMapping ?? 0, 0]);
+        new Float32Array(display, 16, 4).set(gradient.window ?? [0, 0, 1, 1]);
+        device.queue.writeBuffer(this.displayUniforms, 0, display);
+        const { boxScale, power, centers } = gradient.average;
+        const uniforms = new ArrayBuffer(16);
+        new Float32Array(uniforms, 0, 3).set([...boxScale, power]);
+        new Uint32Array(uniforms, 12, 1)[0] = centers.length;
+        device.queue.writeBuffer(this.pixelUniforms, 0, uniforms);
+        const pass = encoder.beginRenderPass({
+            colorAttachments: [{ view, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
+        });
+        pass.setPipeline(this.pixelPipeline);
+        pass.setBindGroup(0, this.bindGroup(this.pixelPipeline, [
+            { binding: 0, resource: { buffer: this.displayUniforms } },
+            { binding: 30, resource: { buffer: this.pixelUniforms } },
+            { binding: 31, resource: { buffer: this.centerBuffer } },
+        ]));
+        pass.draw(3);
+        pass.end();
+    }
+
+    encodeSolve(encoder) {
+        const { device, gradient, levels } = this;
+        this.slots = new Map();
+        this.slotData = new ArrayBuffer(uniformSlotBytes * uniformSlots);
+        this.packSources();
+        this.pass = encoder.beginComputePass();
+        if (gradient.isEmpty) {
+            this.fill(levels[0], [0, 0, 0, 0]);
+        } else {
+            const { boxScale, power, centers } = gradient.average;
+            const uniforms = new ArrayBuffer(32);
+            new Float32Array(uniforms, 0, 7).set([...(gradient.window ?? [0, 0, 1, 1]), ...boxScale, power]);
+            new Uint32Array(uniforms, 28, 1)[0] = centers.length;
+            device.queue.writeBuffer(this.averageUniforms, 0, uniforms);
+            // A center is its position, then its color from a multiple of 16 bytes.
+            const packed = new Float32Array(Math.max(1, centers.length) * 8);
+            centers.forEach(([x, y, ...color], i) => packed.set([x, y, 0, 0, ...color], i * 8));
+            this.centerBuffer = this.storageBuffer(this.centerBuffer, packed);
+            for (let index = 0; index < levels.length; index++) {
+                const level = levels[index];
+                // What the stops hold, for the visualizations: the texel each is in.
+                this.holdLevel(index);
+                level.values.current = 0;
+                this.pass.setPipeline(this.averagePipeline);
+                this.pass.setBindGroup(0, this.bindGroup(this.averagePipeline, [
+                    { binding: 0, resource: { buffer: this.averageUniforms } },
+                    { binding: 1, resource: { buffer: this.centerBuffer } },
+                    { binding: 2, resource: this.view(level.values.textures[0]) },
+                ]));
+                this.pass.dispatchWorkgroups(Math.ceil(level.width / 8), Math.ceil(level.height / 8));
+            }
+        }
+        this.pass.end();
+        this.pass = null;
+        device.queue.writeBuffer(this.uniforms, 0, this.slotData, 0, uniformSlotBytes * Math.max(this.slots.size, 1));
+        this.makeEdges();
+    }
+}
+MODEL_RENDERERS.average = AverageRenderer;
 
 // MARK: - Stops to the renderer
 
@@ -6062,16 +6316,23 @@ function seriesPoint(stop) {
     return [(folded(stop.p[0] * sx + origin[0], size[0]) - origin[0]) / sx, (folded(stop.p[1] * sy + origin[1], size[1]) - origin[1]) / sy];
 }
 
+// The part of the series' box that a box does or would cover whose part [x, y, width, height] is the gradient box: the
+// gradient box itself for [0, 0, 1, 1], and the grid for the view's window.
+function seriesPart(x, y, width, height) {
+    const corner = seriesFraction([-x / width, -y / height]), opposite = seriesFraction([(1 - x) / width, (1 - y) / height]);
+    return [...corner, opposite[0] - corner[0], opposite[1] - corner[1]];
+}
+
 // Whether the series' box shows something of its own in place of the gradient: its table, or the box among its
 // mirror images. Stops aren't edited there.
 const seriesShows = view => view.model === "series" && (state.view === "table" || state.view === "mirror") ? state.view : null;
 
-// The gradient as MeshShader2's renderer takes it: each stop a point, held out to its spread. The thin plate spline
-// and the cosine series have the stops' points alone, and the spline or the series fit to them.
+// The gradient as MeshShader2's renderer takes it: each stop a point, held out to its spread. The thin plate
+// spline, the cosine series and the weighted average have the stops' points alone, and what's made from them.
 function gradientData(model, influence = false) {
     // For the influence, the selected stop is 1 and the others 0, in srgb-linear.
     const colors = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : stopColors();
-    const formula = model === "spline" || model === "series";
+    const formula = model === "spline" || model === "series" || model === "average";
     const points = [];
     state.stops.forEach((stop, i) => points.push(...colors[i], ...(model === "series" ? seriesPoint(stop) : stop.p), formula ? 0 : spreadRadius(stop), 0));
     const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
@@ -6081,10 +6342,13 @@ function gradientData(model, influence = false) {
         isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
         isOpaque: colors.every(c => c[3] >= 1),
         ...(model === "spline" ? { spline: rendererSpline(colors, influence), perPixel } : {}),
-        // Among its mirror images the series' box is the middle third of what's drawn, which only the table draws.
+        ...(model === "average" ? { average: averageCenters(colors), perPixel } : {}),
+        // The parts of the series' box the grid covers and the view shows. Among its mirror images the series' box
+        // is the middle third of what's drawn, which only the table draws.
         ...(model === "series" ? {
             series: rendererSeries(colors, influence), perPixel: perPixel || (!influence && state.view === "mirror"),
-            ...(!influence && state.view === "mirror" ? { shown: [-1, -1, 3, 3] } : {}),
+            seriesGrid: seriesPart(...viewWindow()),
+            shown: !influence && state.view === "mirror" ? [-1, -1, 3, 3] : seriesPart(0, 0, 1, 1),
         } : {}),
     };
 }
@@ -7365,7 +7629,7 @@ const MODEL_ABOUT = {
         pros: ["A formula, so every engine can match, to a stated tolerance", "As smooth as the spline", "Ends at the box's edges, so it stays bounded and overshoots less", "No special cases: one stop, stops on a line and stops outside the box all work", "Drawing cost doesn't grow with the number of stops"],
         cons: ["Still overshoots between and past the stops", "Depends on the box: the same stops in a box of another shape give other colors", "The table is cut off somewhere, which shows most at the stops", "Every stop affects the whole box", "As written here, no spread, no lines, and no edges but mirrors"],
         source: "The textbook series for a rectangular plate: Navier's double trigonometric series (1820), with cosines for edges that stay flat in place of his sines for edges that are pinned, and one of its two sums in closed form, as in Lévy's single series (1899). It's the model Finch, Snyder and Hoppe solve on a grid, in a box with mirrored edges.",
-        spec: "A spec would define the formula, that the box's edges are mirrors, where a stop outside the box counts as being, and how near a drawing has to come to the whole series. Nothing depends on a grid.",
+        spec: "A spec would define the formula, that the box's edges are mirrors, what a stop outside the box does (here it's mirrored in, or the series' box grows to take it in), and how near a drawing has to come to the whole series. Nothing depends on a grid.",
     },
     biharmonic: {
         note: "The same stiff sheet as the thin plate spline (∆²u = 0), cut to the box and solved on a grid, coarse to fine. Each stop holds its color across a disc out to its spread, or with One texel and no spread, at its point alone. With that and Mirrored edges it's the grid's own answer to what the biharmonic series writes down, and settles on it as the grid gets finer. With Natural edges it's as close as it comes to the spline: a sheet held only at the stops, but one that ends at the box where the spline's runs on.",
@@ -7373,6 +7637,13 @@ const MODEL_ABOUT = {
         cons: ["Still overshoots between and past the stops, most of all near the box's edges", "Needs a solver, so engines would only match approximately", "What happens at the box's edges changes the result", "Solves again whenever a stop moves or the box changes size"],
         source: "Finch, Snyder and Hoppe, <a href=\"https://hhoppe.com/proj/freeform/\" target=\"_blank\" rel=\"noopener\">“Freeform Vector Graphics with Controlled Thin-Plate Splines”</a> (2011, <a href=\"https://doi.org/10.1145/2070781.2024200\" target=\"_blank\" rel=\"noopener\">DOI</a>). They minimize the thin plate's energy on a pixel grid, holding each stop at a single point and leaving the grid's edges free.",
         spec: "On top of the spline's, a spec would define how big a stop is and what its spread does, what happens at the box's edges, and how accurate the solve has to be.",
+    },
+    average: {
+        note: "No sheet and no membrane: each point's color is the average of the stops' colors, each weighted by one over its distance to the point, raised to a power. Near a stop that stop's weight swamps the others, so the average passes through every stop's color, and since it's an average with positive weights it can't leave the colors it's averaging.",
+        pros: ["Never overshoots", "A formula, exact, so every engine can match", "Nothing to solve at all, and nothing to tune but the power", "Doesn't depend on the box, and stops can go anywhere", "Each stop's influence stays between 0 and 1"],
+        cons: ["Flat at every stop with a power over 1, and creased there with 1, so stops show as spots", "Never carries a slope past the stops: two stops don't make a ramp, and far from the stops everything turns to their average", "Every stop affects the whole box, and a stop's color leaks past the stops beside it", "Cost grows with the number of stops", "No room for a spread, or for lines"],
+        source: "Shepard, <a href=\"https://doi.org/10.1145/800186.810616\" target=\"_blank\" rel=\"noopener\">“A two-dimensional interpolation function for irregularly-spaced data”</a> (1968): inverse distance weighting.",
+        spec: "A spec would define the formula, the power, how distances are measured in a box that isn't square, and what happens when stops share a position. Nothing depends on resolution.",
     },
     harmonic: {
         note: "A stretched membrane (∆u = 0) held at the stops. It forms a tent at each one, and never goes past the stops' colors. It's solved on a grid, coarse to fine.",
@@ -7387,12 +7658,12 @@ const MODEL_ABOUT = {
 
 const VIEW_NOTES = {
     gradient: "The gradient each model draws from the same stops.",
-    holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The thin plate spline and the biharmonic series have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box. Set Grid to 128 to see the texels.",
-    gamut: "Hatching marks where the colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The thin plate spline keeps its slope past the stops, across the whole plane, so it goes furthest. The biharmonic model does the same but ends at the box. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to. In oklab, a mix of two colors inside sRGB can also fall outside it, in any model.",
-    isolines: "Lines of equal lightness, every 0.025 of Oklab L. The thin plate spline's and the biharmonic model's bend smoothly through and around the stops, since their slopes are continuous; the spline's run on past the box as they are, and the biharmonic model's turn to meet a mirrored edge squarely. The harmonic model's ring each stop tightly and kink around it.",
-    influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's stays between 0 and 1. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. The thin plate spline's grows without limit away from the stops.",
+    holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The thin plate spline, the biharmonic series and the weighted average have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box. Set Grid to 128 to see the texels.",
+    gamut: "Hatching marks where the colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The thin plate spline keeps its slope past the stops, across the whole plane, so it goes furthest. The biharmonic model does the same but ends at the box. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to, and the weighted average is an average of the stops' colors themselves. In oklab, a mix of two colors inside sRGB can also fall outside it, in any model.",
+    isolines: "Lines of equal lightness, every 0.025 of Oklab L. The thin plate spline's and the biharmonic model's bend smoothly through and around the stops, since their slopes are continuous; the spline's run on past the box as they are, and the biharmonic model's turn to meet a mirrored edge squarely. The harmonic model's ring each stop tightly and kink around it. The weighted average's ring each stop too, and nowhere go past the lightest or darkest stop.",
+    influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's and the weighted average's stay between 0 and 1. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. The thin plate spline's grows without limit away from the stops.",
     difference: "White where two models agree, purple where they differ, darkest at a difference of 0.15 in Oklab (ΔE OK) or more. Each box shows its difference from the first other box shown. To see how near the grid comes to the series, show only the biharmonic series and the biharmonic grid, with Edges set to Mirrored and Stops hold to One texel: Numbers says how far apart they are at most.",
-    level: "The grid models solve on a pyramid of grids, each half the size of the one above it. The coarsest is solved outright, and each finer level starts from the one below, scaled up, so it only has to fix the detail. This shows one level's texels as they are, unfiltered, with the texels the stops hold marked. Level 0 is the finest, the one that's drawn. The thin plate spline and the biharmonic series have nothing to solve, so each of their levels is the formula at that level's texels.",
+    level: "The grid models solve on a pyramid of grids, each half the size of the one above it. The coarsest is solved outright, and each finer level starts from the one below, scaled up, so it only has to fix the detail. This shows one level's texels as they are, unfiltered, with the texels the stops hold marked. Level 0 is the finest, the one that's drawn. The thin plate spline, the biharmonic series and the weighted average have nothing to solve, so each of their levels is the formula at that level's texels.",
     plane: "The thin plate spline is f(p) = a + b·x + c·y + Σ wᵢ·U(|p − pᵢ|) for each component. The weights wᵢ and a, b and c are solved together, so f has each stop's color at the stop. This shows only the linear part, a + b·x + c·y: the tilt the stops' terms are added to, which on its own reaches few of the stops' colors. The other boxes show their gradients.",
     term: "The thin plate spline's linear part plus only the selected stop's term, wᵢ·U(r). Where the weight is positive the term lowers that component near the stop and raises it far away, and where it's negative, the other way. It changes sign at r = 1, the dashed circle, since U(1) = 0. The other boxes show their gradients.",
     basis: "U(r) = r²·log r is the shape a thin plate takes when it's pushed at one point. Every stop's term is this shape, centered on the stop and scaled by its weights. It's 0 at the stop and at r = 1, the dashed circle, dips below 0 in between, in blue, and grows past r = 1, in orange. r is in the spline's own units, in which the farthest stop is 1 from the stops' center. The other boxes show their gradients.",
@@ -7401,7 +7672,7 @@ const VIEW_NOTES = {
     wave: "One cosine of the table alone: cos(m·π·x)·cos(n·π·y), with m half waves across the box and n down it, orange where it's above 0 and blue below. Every one of them meets each edge of the box flat, as a mirror there would have it, so any sum of them does too. Choose which with m and n, or by clicking a cell of the table. The other boxes show their gradients.",
     pull: "The shape the sheet takes in the mirrored box when it's pulled at the selected stop and held back evenly everywhere else: the stop's G, scaled so that where it's furthest from 0 it's 1 or −1, orange above 0 and blue below. It's every cosine at once, each as much as it has at the stop, divided by its λ². The broadest waves get by far the most, so it's a broad tilt or bowl across the whole box and not a peak at the stop: the bend at the stop itself, which is the thin plate spline's U(r) = r²·log r, is too slight to see beside it. It averages 0 over the box, since the constant is kept apart. The gradient is the constant plus each stop's weights times its G, and it's only together that they come to each stop's color. The other boxes show their gradients.",
     seriesTerm: "The biharmonic series' constant plus only the selected stop's term, its weights times its G. The constant is the gradient's average color; each stop's term pushes the color toward or away from its own around it, and the weights add up to 0, so the terms together leave the average alone. The other boxes show their gradients.",
-    mirror: "The box's edges are mirrors, so the series doesn't end at them: past each edge is the box again, reflected, on and on across the plane. This draws the series over three boxes each way, the box itself in the middle. Each stop is a swatch where it is and a ring at each of its reflections. It's why the gradient meets each edge flat, and why a stop outside the box counts as if it were where its reflection is inside. The other boxes show their gradients.",
+    mirror: "The box's edges are mirrors, so the series doesn't end at them: past each edge is the box again, reflected, on and on across the plane. This draws the series over three boxes each way, the box itself in the middle. Each stop is a swatch where it is and a ring at each of its reflections. It's why the gradient meets each edge flat, and why a stop outside the box counts as if it were where its reflection is inside. With Stops outside set to The box grows, the series' box is bigger than the box, which is outlined inside it, and the mirrors are at the bigger box's edges. The other boxes show their gradients.",
     relaxation: "The harmonic model's finest grid, started from the stops' average color and relaxed without the pyramid: each step moves every texel toward the average of its four neighbors. The colors creep out from the stops a texel or two a step, so a fine grid would take hundreds of thousands of steps to settle. That's why the solve starts coarse. The other boxes show their gradients.",
 };
 
@@ -7573,7 +7844,7 @@ function drawMirrors(ctx, size) {
         ctx.lineWidth = width;
         ctx.strokeRect(left, top, right - left, bottom - top);
     }
-    drawLabel(ctx, openEdges() ? "the box, in the middle of the series' box" : "the box", (left + right) / 2, bottom + 10);
+    drawLabel(ctx, corner[0] > 1e-9 || corner[1] > 1e-9 || opposite[0] < 1 - 1e-9 || opposite[1] < 1 - 1e-9 ? "the box, inside the series' box" : "the box", (left + right) / 2, bottom + 10);
     if (!state.showStops)
         return;
     // A place 0 to 1 across the series' box, as tile `i`'s mirrors show it.
@@ -7602,7 +7873,7 @@ function drawMirrors(ctx, size) {
 }
 
 // Whether a box's model has a use for a stop's spread.
-const hasSpread = view => view.model !== "spline" && view.model !== "series";
+const hasSpread = view => view.model === "biharmonic" || view.model === "harmonic";
 
 // Each stop as a swatch of its color, and the selected stop's spread as a dashed circle.
 function drawOverlay(view) {
@@ -7840,11 +8111,15 @@ function updateControls() {
     $("showStops").checked = state.showStops;
     $("stopSize").value = state.stopSize;
     $("splineDrawing").value = state.splineDrawing;
-    const formulas = state.models.includes("spline") || state.models.includes("series");
+    const formulas = ["spline", "series", "average"].some(model => state.models.includes(model));
     $("splineDrawingRow").hidden = !formulas;
     $("splineHeading").hidden = !formulas;
+    $("power").value = String(state.power);
+    $("powerRow").hidden = !state.models.includes("average");
     $("cosines").value = String(state.cosines);
     $("cosinesRow").hidden = !state.models.includes("series");
+    $("outside").value = state.outside;
+    $("outsideRow").hidden = !state.models.includes("series");
     $("cutRow").hidden = state.view !== "partial";
     $("cut").max = String(state.cosines);
     $("cut").value = String(Math.min(state.cut, state.cosines));
@@ -7947,6 +8222,14 @@ for (const [id, axis] of [["stopX", 0], ["stopY", 1]]) {
 }
 $("splineDrawing").addEventListener("change", () => {
     state.splineDrawing = $("splineDrawing").value;
+    changed();
+});
+$("power").addEventListener("change", () => {
+    state.power = Number($("power").value);
+    changed();
+});
+$("outside").addEventListener("change", () => {
+    state.outside = $("outside").value;
     changed();
 });
 $("cosines").addEventListener("change", () => {
@@ -8523,9 +8806,9 @@ function cssText() {
     const model = state.models[0];
     if (model === "spline")
         return splineCSS();
-    // The series is the biharmonic model, with nothing for a spread to do.
-    const grid = model !== "series";
-    return `background-image: freeform-gradient(${[`${grid ? model : "biharmonic"} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid))].join(",\n    ")});`;
+    // The series is the biharmonic model, and it and the average have nothing for a spread to do.
+    const grid = model === "biharmonic" || model === "harmonic";
+    return `background-image: freeform-gradient(${[`${model === "series" ? "biharmonic" : model} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid))].join(",\n    ")});`;
 }
 
 // MARK: - More under each box and the pointer
@@ -8610,9 +8893,14 @@ function seriesText() {
     const digits = value => Math.abs(value) >= 100 ? 1 : Math.abs(value) >= 10 ? 2 : 3;
     const row = (name, values) => [name, ...values.map(value => (value < 0 ? "−" : "") + Math.abs(value).toFixed(digits(value)))].join("\t");
     const outside = series.stops.filter((_, i) => series.moved[i]).map(stop => stop + 1);
+    const [sx, sy] = boxScale();
+    const least = openEdges() ? 2 : 1;
+    const grown = series.size[0] > least * sx + 1e-9 || series.size[1] > least * sy + 1e-9
+        ? `${Math.round(100 * series.size[0] / sx)}% × ${Math.round(100 * series.size[1] / sy)}%` : "";
     return [
         `The series, from ${cut} × ${cut} cosines${cut < cosines ? ` of the table's ${cosines} × ${cosines}` : ""}: cut off there, it's off the stops' colors by at most ${off.toPrecision(2)} at the stops, in the color's components.`
             + (outside.length ? ` Stop${outside.length > 1 ? "s" : ""} ${outside.join(" and ")} ${outside.length > 1 ? "are" : "is"} outside the series' box, and taken where its mirrors show ${outside.length > 1 ? "them" : "it"}.` : "")
+            + (grown ? ` The series' box has grown to ${grown} of the box, to take in the stops outside it.` : "")
             + " Its constant and the stops' weights:",
         ["", ...labels].join("\t"),
         row("c", series.constant),
@@ -8620,15 +8908,23 @@ function seriesText() {
     ].join("\n");
 }
 
-// How far the biharmonic grid's box is from the series' box, when both are read back on the same grid.
+// How far the biharmonic grid's box is from the series' box, when both are read back: at each of the grid's texels
+// in the box, against the series' box there, filtered as it's drawn, since the two grids can differ by a row.
 function fromSeriesText(readout) {
     const other = views.find(view => view.model === "series" && !view.figure.hidden)?.readout;
-    if (!other || other.level !== 0 || other.width !== readout.width || other.height !== readout.height || other.space !== readout.space)
+    if (!other || other.level !== 0 || other.space !== readout.space)
         return "";
     if (readout.seriesReadout !== other) {
+        const [x0, y0, x1, y1] = [readout.window[0] * readout.width, readout.window[1] * readout.height,
+            (readout.window[0] + readout.window[2]) * readout.width, (readout.window[1] + readout.window[3]) * readout.height].map(Math.round);
         let worst = 0;
-        for (let i = 0; i < readout.values.length; ++i)
-            worst = Math.max(worst, Math.abs(readout.values[i] - other.values[i]));
+        for (let y = y0; y < y1; ++y) {
+            for (let x = x0; x < x1; ++x) {
+                const color = sampleReadout(other, [(x + 0.5 - x0) / (x1 - x0), (y + 0.5 - y0) / (y1 - y0)]);
+                for (let k = 0; k < 4; ++k)
+                    worst = Math.max(worst, Math.abs(readout.values[(y * readout.width + x) * 4 + k] - color[k]));
+            }
+        }
         readout.seriesReadout = other;
         readout.fromSeries = worst;
     }
@@ -8681,7 +8977,7 @@ function shareSplines() {
 // four stops to a fit.
 let fittedSeriesShares = null;
 function shareTables() {
-    const key = JSON.stringify([state.stops.map(stop => stop.p), state.width, state.height, openEdges(), state.cosines]);
+    const key = JSON.stringify([state.stops.map(stop => stop.p), state.width, state.height, seriesBox(), state.cosines]);
     if (fittedSeriesShares?.key !== key) {
         const tables = [];
         for (let first = 0; first < state.stops.length; first += 4)
@@ -8696,6 +8992,13 @@ EXTRA.sample = (view, p) => {
         const at = seriesFraction(p);
         const shares = shareTables().flatMap(table => tableColor(table, state.cosines, state.cosines, at)).slice(0, state.stops.length);
         return [`Each stop's share: ${shares.map((share, i) => `${i + 1}: ${Math.round(share * 100)}%`).join(", ")}`];
+    }
+    if (view.model === "average" && state.stops.length >= 2) {
+        // The average of colors that are 1 for one stop and 0 for the others is that stop's share.
+        const shares = [];
+        for (let first = 0; first < state.stops.length; first += 4)
+            shares.push(...averageColor(averageCenters(state.stops.map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0))), p));
+        return [`Each stop's share: ${shares.slice(0, state.stops.length).map((share, i) => `${i + 1}: ${Math.round(share * 100)}%`).join(", ")}`];
     }
     if (view.model !== "spline" || state.stops.length < 2 || state.view === "plane" || state.view === "term" || state.view === "basis")
         return [];

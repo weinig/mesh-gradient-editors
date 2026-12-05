@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+# Measures how far each of the freeform editor's models goes past the stops' colors, for every preset: opens the
+# built editor in Safari as the tests do, reads each box back, and prints a table. See README.md.
+#
+#   python3 prototypes/overshoot/measure.py                    in oklab, with the editor's usual settings
+#   python3 prototypes/overshoot/measure.py --space srgb
+#   python3 prototypes/overshoot/measure.py --stops texel      the grid models' stops hold one texel, not a disc
+import argparse
+import http.server
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+
+here = os.path.dirname(os.path.abspath(__file__))
+root = os.path.dirname(os.path.dirname(here))
+rows = []
+
+
+class Receiver(http.server.BaseHTTPRequestHandler):
+    def allow(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.allow()
+        self.end_headers()
+
+    def do_POST(self):
+        rows.extend(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.send_response(200)
+        self.allow()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *arguments):
+        pass
+
+
+def table(title, cell):
+    models = list(dict.fromkeys(row["model"] for row in rows))
+    presets = list(dict.fromkeys(row["preset"] for row in rows))
+    by = {(row["preset"], row["model"]): row for row in rows}
+    lines = [f"{title}\n", "| Preset | " + " | ".join(models) + " |", "|---|" + "---|" * len(models)]
+    for preset in presets:
+        lines.append(f"| {preset} | " + " | ".join(cell(by[preset, model]) for model in models) + " |")
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Measure the freeform editor's models' overshoot.")
+    parser.add_argument("--space", default="oklab", help="the space to interpolate in")
+    parser.add_argument("--stops", default="disc", choices=["disc", "texel"], help="what a stop holds in the grid models")
+    parser.add_argument("--edges", default="mirrored", help="the grid models' edges")
+    parser.add_argument("--timeout", type=int, default=900)
+    arguments = parser.parse_args()
+
+    # The tests' runner, pointed at a folder with this measurement as the freeform editor's only case.
+    spec = importlib.util.spec_from_file_location("harness", os.path.join(root, "tests", "run.py"))
+    harness = importlib.util.module_from_spec(spec)
+    sys.modules["harness"] = harness
+    spec.loader.exec_module(harness)
+    if harness.screen_is_locked():
+        sys.exit("The screen is locked. Safari draws no frames behind a locked screen.")
+    subprocess.Popen(["caffeinate", "-di", "-w", str(os.getpid())])
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    folder = tempfile.mkdtemp(prefix="gradient-editor-measure-")
+    os.mkdir(os.path.join(folder, "freeform"))
+    shutil.copy(os.path.join(root, "tests", "prelude.js"), folder)
+    settings = {"space": arguments.space, "stopSize": arguments.stops, "edges": arguments.edges, "gamut": "srgb", "view": "gradient"}
+    with open(os.path.join(folder, "freeform", "measure.js"), "w") as case:
+        case.write(f"const MEASURE_PORT = {server.server_address[1]};\nconst MEASURE_SETTINGS = {json.dumps(settings)};\n")
+        case.write(open(os.path.join(here, "measure.js")).read())
+    harness.here = folder
+    try:
+        results = harness.run("freeform", "", arguments.timeout)
+    finally:
+        shutil.rmtree(folder)
+        server.shutdown()
+    failures = [failure for _, failed in results for failure in failed]
+    for failure in failures:
+        print(failure)
+    if failures or not rows:
+        sys.exit(1)
+    print(table("Furthest past the stops' colors, in Oklab (lighter, darker or more colorful, whichever is most):",
+                lambda row: f"{row['worst']:.3f}" if row["worst"] >= 0.0005 else "0"))
+    print()
+    print(table("Share of the box outside sRGB, and how far past 0 to 1 at most:",
+                lambda row: f"{100 * row['outside']:.0f}%, {row['furthest']:.2f}" if row["outside"] > 0 else "0%"))
+
+
+if __name__ == "__main__":
+    main()

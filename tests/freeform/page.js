@@ -1,14 +1,15 @@
 // The page's own features: the models' boxes, color spaces, views, panels, and links.
 
-test("four boxes, the thin plate spline first and the biharmonic grid hidden", async t => {
-    t.equal(MODELS.join(), "spline,series,biharmonic,harmonic", "the models");
-    t.equal(state.models.join(), "spline,series,harmonic", "the models shown to start with");
-    t.equal(views.filter(view => !view.figure.hidden).length, 3, "boxes shown to start with");
+test("five boxes, the thin plate spline first and the biharmonic grid hidden", async t => {
+    t.equal(MODELS.join(), "spline,series,biharmonic,harmonic,average", "the models");
+    t.equal(state.models.join(), "spline,series,harmonic,average", "the models shown to start with");
+    t.equal(views.filter(view => !view.figure.hidden).length, 4, "boxes shown to start with");
+    t.equal(views[4].renderer.constructor.name, "AverageRenderer", "the average's renderer");
     t.equal(views[0].renderer.constructor.name, "SplineRenderer", "the spline's renderer");
     t.equal(views[1].renderer.constructor.name, "SeriesRenderer", "the series' renderer");
     t.equal(views[2].renderer.constructor.name, "WebGPUFreeformGradientRenderer", "the biharmonic grid's renderer");
     const buttons = [...document.querySelectorAll("#modelBar button")];
-    t.equal(buttons.map(button => button.textContent).join("|"), "Thin plate spline|Biharmonic series|Biharmonic grid|Harmonic grid", "the model buttons");
+    t.equal(buttons.map(button => button.textContent).join("|"), "Thin plate spline|Biharmonic series|Biharmonic grid|Harmonic grid|Weighted average", "the model buttons");
     t.ok($("output").value.startsWith("background-image: freeform-gradient(in oklab,"), "the CSS is the spline's by default");
     set("space", "srgb");
     t.ok(cssText().startsWith("background-image: freeform-gradient(#"), "with no interpolation method when it's the one WebKit would choose");
@@ -18,6 +19,7 @@ test("four boxes, the thin plate spline first and the biharmonic grid hidden", a
     t.ok(views[0].figure.hidden && !views[1].figure.hidden, "its button hides the spline's box");
     t.ok($("output").value.startsWith("background-image: freeform-gradient(biharmonic in oklab,"), "and the CSS names the first model shown");
     buttons[1].click();
+    buttons[4].click();
     buttons[3].click();
     t.equal(state.models.join(), "harmonic", "the last model shown stays");
     buttons[0].click();
@@ -26,7 +28,7 @@ test("four boxes, the thin plate spline first and the biharmonic grid hidden", a
     t.equal(state.models.join(), "spline,series,harmonic", "the models come back in their order");
     $("aboutButton").click();
     await sleep(200);
-    t.equal(views.map(view => view.figure.querySelectorAll(".modelPros li").length).join(), "5,5,5,3", "each model's pros");
+    t.equal(views.map(view => view.figure.querySelectorAll(".modelPros li").length).join(), "5,5,5,3,5", "each model's pros");
 });
 
 test("a preset's note shows when its info button is clicked", async t => {
@@ -88,7 +90,7 @@ test("every interpolation space and view draws", async t => {
     for (const id of ["crossSection", "sheet", "numbers", "otherCurves"])
         set(id, true);
     await sleep(2500);
-    t.equal(views.filter(view => !view.figure.hidden && view.readout).length, 3, "boxes read back for the panels");
+    t.equal(views.filter(view => !view.figure.hidden && view.readout).length, 4, "boxes read back for the panels");
     t.ok(/texels/.test(views[0].numbers.textContent), "the spline's box has numbers");
 });
 
@@ -108,7 +110,7 @@ test("bad links are made sound", async t => {
     const decoded = decodeState(bad);
     t.equal(decoded.stops.length, 2, "a link's unsound stops are dropped");
     t.equal(decoded.stops[1].spread, 100, "and a spread kept to 100%");
-    t.equal(`${decoded.models.join("+")} ${decoded.steps} ${decoded.view} ${decoded.resolution} ${decoded.stopSize}`, "spline+series+harmonic 12 gradient 512 disc", "and its settings");
+    t.equal(`${decoded.models.join("+")} ${decoded.steps} ${decoded.view} ${decoded.resolution} ${decoded.stopSize}`, "spline+series+harmonic+average 12 gradient 512 disc", "and its settings");
     t.equal(decodeState(btoa(JSON.stringify({ v: 1, stops: 5 }))), null, "a link with no stops isn't read");
     t.equal(decodeState(btoa(JSON.stringify({ v: 1, stops: [], models: ["harmonic", "spline"] }))).models.join(), "spline,harmonic", "a link's models are put in order");
 });
