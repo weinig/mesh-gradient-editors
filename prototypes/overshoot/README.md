@@ -70,10 +70,72 @@ The share of the box outside sRGB:
   outside sRGB in "Missing components" is from mixing in oklab, where a mix of two sRGB colors can leave sRGB, and
   isn't overshoot.
 
+## Keeping it within the stops' colors
+
+The editor's Past the stops setting does to the spline and the series what a rule on top of them might: Clamped
+holds each of the color's components, in the space it's interpolated in, to the range of the stops' own; Eased in
+does the same, but bends a component as it nears an end of its range so that it gets there level. The bend is over
+at most a quarter of the range, and stops short of the next stop's component, so every stop keeps its color either
+way. `measure.py` also prints how much of the box each changes by 0.02 or more in a component, five steps of 8-bit
+color, and how much is still outside sRGB after.
+
+Interpolating in srgb:
+
+| Preset | Spline, clamped | Spline, eased | Series, clamped | Series, eased |
+|---|---|---|---|---|
+| Four stops | 50%, then 0% | 61%, then 0% | 34%, then 0% | 50%, then 0% |
+| Three stops | 64%, then 0% | 72%, then 0% | 28%, then 0% | 43%, then 0% |
+| Six stops | 26%, then 0% | 27%, then 0% | 25%, then 0% | 26%, then 0% |
+| Scattered sunset | 19%, then 0% | 23%, then 0% | 10%, then 0% | 13%, then 0% |
+| Two stops close together | 91%, then 0% | 93%, then 0% | 62%, then 0% | 69%, then 0% |
+| Stops on a line | 17%, then 0% | 19%, then 0% | 42%, then 0% | 44%, then 0% |
+| Stops in one corner | 84%, then 0% | 84%, then 0% | 69%, then 0% | 69%, then 0% |
+| Spread | 55%, then 0% | 61%, then 0% | 51%, then 0% | 59%, then 0% |
+| Opacity | 82%, then 42% | 91%, then 42% | 80%, then 43% | 91%, then 44% |
+| A color wheel | 96%, then 0% | 99%, then 0% | 97%, then 0% | 99%, then 0% |
+| Stops just outside the box | 38%, then 0% | 43%, then 0% | 41%, then 0% | 44%, then 0% |
+| Thin box | 62%, then 0% | 74%, then 0% | 15%, then 0% | 56%, then 0% |
+| Missing components | 74%, then 0% | 90%, then 0% | 63%, then 0% | 88%, then 0% |
+| Finch et al., Figure 8: two points make a ramp | 47%, then 0% | 55%, then 0% | 33%, then 0% | 44%, then 0% |
+
+Interpolating in oklab:
+
+| Preset | Spline, clamped | Spline, eased | Series, clamped | Series, eased |
+|---|---|---|---|---|
+| Four stops | 43%, then 20% | 43%, then 21% | 18%, then 17% | 18%, then 18% |
+| Three stops | 60%, then 22% | 60%, then 23% | 32%, then 10% | 32%, then 12% |
+| Six stops | 10%, then 11% | 10%, then 12% | 9%, then 7% | 9%, then 8% |
+| Scattered sunset | 6%, then 21% | 6%, then 23% | 0%, then 16% | 0%, then 19% |
+| Two stops close together | 91%, then 0% | 93%, then 0% | 62%, then 0% | 69%, then 0% |
+| Stops on a line | 9%, then 12% | 9%, then 13% | 8%, then 24% | 8%, then 32% |
+| Stops in one corner | 73%, then 74% | 73%, then 74% | 72%, then 73% | 72%, then 73% |
+| Spread | 51%, then 0% | 51%, then 0% | 44%, then 0% | 44%, then 0% |
+| Opacity | 52%, then 65% | 69%, then 67% | 46%, then 65% | 63%, then 68% |
+| A color wheel | 42%, then 100% | 43%, then 100% | 32%, then 99% | 32%, then 99% |
+| Stops just outside the box | 30%, then 19% | 30%, then 22% | 23%, then 25% | 23%, then 29% |
+| Thin box | 51%, then 51% | 51%, then 52% | 23%, then 28% | 23%, then 28% |
+| Missing components | 49%, then 70% | 49%, then 72% | 10%, then 51% | 10%, then 56% |
+| Finch et al., Figure 8: two points make a ramp | 46%, then 0% | 47%, then 0% | 31%, then 0% | 32%, then 0% |
+
+- **It isn't a touch-up.** In srgb, clamping changes a tenth of the series' box at the least ("Scattered sunset") and
+  nearly all of it at the most, and typically a third to a half. What it changes it makes level, so the gradient
+  gains flat patches the size of the overshoot.
+- **Clamping creases, and easing doesn't but changes more.** The editor's Lines of equal lightness show it: clamped,
+  the lines kink where a component meets its limit, and the spline has a ridge across the box at a stop's height;
+  eased, they turn smoothly. Easing never changes less of the box than clamping.
+- **In srgb it puts the whole box in sRGB; in oklab it doesn't.** The stops' range, component by component, is a
+  box in the space interpolated in. In srgb that box is inside sRGB. In oklab it isn't: "Scattered sunset" is 16%
+  outside sRGB before and after, and "Stops in one corner" 76% before and 73% after. So in oklab a rule like this
+  keeps the colors between the stops' lightness and their a and b, and still needs gamut mapping.
+- **"Opacity" is still 42% outside in srgb.** The components are premultiplied, and a premultiplied component held
+  to the stops' range can still be more than the alpha it's divided by. A rule would have to limit the color as it's
+  drawn, not as it's interpolated.
+
 ## What it doesn't cover
 
 How each looks. The weighted average is level at every stop and carries no slope past them, so its stops show as
 spots and two stops make a step, not a ramp: the editor's box shows it, and its About text lists the rest. Nothing
 here weighs that against the overshoot.
 
-Clamping or gamut mapping the spline or the series after the fact, which is the other way to deal with it.
+Limits that aren't component by component: gamut mapping in place of clamping, or a limit on the color as it's
+drawn. And limiting the biharmonic grid, which has no setting for it.

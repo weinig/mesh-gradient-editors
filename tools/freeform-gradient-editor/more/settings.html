@@ -16,6 +16,15 @@
                 </select>
                 <span class="note">in the series' table</span>
             </div>
+            <div id="limitRow" class="row" title="What's done where the thin plate spline or the biharmonic series goes past the stops' colors. Left as it is: nothing, and the colors are clipped or gamut mapped to draw them. Clamped: each of the color's components, in the space it's interpolated in, is held to the range of the stops' own, which leaves a level patch with a crease around it. Eased in: the same, but each component bends as it nears the end of its range so that it gets there level, with no crease; what's near the end is moved toward it, over at most a quarter of the range and never as far as the next stop's component, so every stop keeps its color. Neither changes a color that's well inside the stops' range, and neither is part of the models: they're what a rule on top of them would do.">
+                <label for="limit">Past the stops</label>
+                <select id="limit">
+                    <option value="none">Left as it is</option>
+                    <option value="clamp">Clamped</option>
+                    <option value="ease">Eased in</option>
+                </select>
+                <span class="note">for the spline and the series</span>
+            </div>
             <div id="outsideRow" class="row" title="What the biharmonic series does with a stop outside the box. Mirrored in: the box's edges are mirrors, so the stop counts as if it were where its reflection is inside; dragged out past an edge, its effect turns back. The box grows: the series is worked out for the least box that holds the gradient box and every stop, and only the gradient box is drawn, so the stop acts from where it is. Then the mirrors are at the bigger box's edges, the gradient no longer meets the real edges flat on that side, and the table's cosines are spread over the bigger box.">
                 <label for="outside">Stops outside</label>
                 <select id="outside">

@@ -95,6 +95,18 @@ def main():
     print()
     print(table("Share of the box outside sRGB, and how far past 0 to 1 at most:",
                 lambda row: f"{100 * row['outside']:.0f}%, {row['furthest']:.2f}" if row["outside"] > 0 else "0%"))
+    print()
+    limited = [row for row in rows if "clamp" in row]
+    presets = list(dict.fromkeys(row["preset"] for row in limited))
+    by = {(row["preset"], row["model"]): row for row in limited}
+    print("Kept to the stops' colors: the share of the box each changes by 0.02 or more in a component, and the share still"
+          " outside sRGB after:\n")
+    print("| Preset | spline, clamped | spline, eased | series, clamped | series, eased |")
+    print("|---|---|---|---|---|")
+    for preset in presets:
+        cells = [f"{100 * by[preset, model][kind]['moved']:.0f}%, then {100 * by[preset, model][kind]['outside']:.0f}%"
+                 for model in ("spline", "series") for kind in ("clamp", "ease")]
+        print(f"| {preset} | " + " | ".join(cells) + " |")
 
 
 if __name__ == "__main__":

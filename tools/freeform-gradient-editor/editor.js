@@ -253,6 +253,8 @@ function acceptsState(data) {
     if (!SPLINE_DRAWINGS.includes(data.splineDrawing))
         data.splineDrawing = "pixel";
     data.normalization = !!data.normalization;
+    if (!LIMITS.includes(data.limit))
+        data.limit = "none";
     if (!SERIES_OUTSIDE.includes(data.outside))
         data.outside = "mirror";
     if (!AVERAGE_POWERS.includes(data.power))
@@ -272,6 +274,7 @@ function presetState(index) {
         stopSize: state?.stopSize ?? "disc",
         splineDrawing: state?.splineDrawing ?? "pixel",
         normalization: state?.normalization ?? false,
+        limit: state?.limit ?? "none",
         outside: state?.outside ?? "mirror",
         power: state?.power ?? 2,
         cosines: state?.cosines ?? SERIES_MOST,
@@ -470,6 +473,82 @@ function splineColor(spline, p) {
     return color;
 }
 
+// MARK: - Keeping within the stops' colors
+
+// What's done with a color past the stops' colors, in the thin plate spline's box and the biharmonic series': nothing;
+// each component clamped to the range of the stops' own; or eased into it.
+const LIMITS = ["none", "clamp", "ease"];
+
+// How much of a component's range easing can bend, at each end of it.
+const EASE_SHARE = 0.25;
+
+// The limits for the stops' colors as the renderer takes them: each component's least and greatest among the stops,
+// and for easing a knee at each end, the part of the range that's bent so that the component comes to the end level
+// and with no crease. A knee stops short of the next stop's component, so every stop keeps its color.
+function stopLimits(colors) {
+    const limit = { low: [], high: [], lowKnee: [], highKnee: [] };
+    for (let k = 0; k < 4; ++k) {
+        const values = colors.map(color => color[k]);
+        const low = Math.min(...values), high = Math.max(...values);
+        const inside = values.filter(v => v > low + 1e-9 && v < high - 1e-9);
+        const share = state.limit === "ease" ? EASE_SHARE * (high - low) : 0;
+        limit.low.push(low);
+        limit.high.push(high);
+        limit.lowKnee.push(Math.min(share, Math.min(...inside, high) - low));
+        limit.highKnee.push(Math.min(share, high - Math.max(...inside, low)));
+    }
+    return limit;
+}
+
+// A component within its limits, as limited() in LIMIT_SHADER has it.
+function limitedComponent(v, { low, high, lowKnee, highKnee }, k) {
+    const eased = t => t + t * t - t * t * t;
+    if (v > high[k] - highKnee[k])
+        return highKnee[k] > 0 ? high[k] - highKnee[k] + highKnee[k] * eased(Math.min(1, (v - (high[k] - highKnee[k])) / highKnee[k])) : high[k];
+    if (v < low[k] + lowKnee[k])
+        return lowKnee[k] > 0 ? low[k] + lowKnee[k] - lowKnee[k] * eased(Math.min(1, (low[k] + lowKnee[k] - v) / lowKnee[k])) : low[k];
+    return v;
+}
+
+// A renderer's limit as its shader takes it, or one that's off.
+function packedLimit(limit) {
+    const data = new ArrayBuffer(80);
+    if (limit) {
+        new Float32Array(data, 0, 16).set([...limit.low, ...limit.high, ...limit.lowKnee, ...limit.highKnee]);
+        new Uint32Array(data, 64, 1)[0] = 1;
+    }
+    return data;
+}
+
+// limited(color): a color with each component kept to its limits. Past an end it's the end. In a knee before it,
+// t + t² − t³ takes the component from where the knee starts, going as it was, to the end, level: no crease, and
+// what's in the knee is moved toward the end. `binding` is where a shader has the limits.
+const limitShader = binding => `
+struct Limit {
+    low: vec4f,
+    high: vec4f,
+    lowKnee: vec4f,
+    highKnee: vec4f,
+    kept: u32,
+}
+@group(0) @binding(${binding}) var<uniform> limit: Limit;
+
+fn eased(t: vec4f) -> vec4f {
+    return t + t * t - t * t * t;
+}
+
+fn limited(color: vec4f) -> vec4f {
+    if (limit.kept == 0u) {
+        return color;
+    }
+    let top = limit.high - limit.highKnee;
+    let above = top + limit.highKnee * eased(saturate((color - top) / max(limit.highKnee, vec4f(1e-20))));
+    let bottom = limit.low + limit.lowKnee;
+    let below = bottom - limit.lowKnee * eased(saturate((bottom - color) / max(limit.lowKnee, vec4f(1e-20))));
+    return select(select(color, above, color > top), below, color < bottom);
+}
+`;
+
 // Writes the spline's color into each texel of a grid, at the texel's center. The window is the part of the grid
 // the box takes up, which is all of it unless the edges are open.
 const SPLINE_SHADER = `
@@ -488,7 +567,7 @@ struct Center {
 @group(0) @binding(0) var<uniform> spline: Spline;
 @group(0) @binding(1) var<storage, read> centers: array<Center>;
 @group(0) @binding(2) var splineOut: texture_storage_2d<rgba32float, write>;
-
+${limitShader(3)}
 @compute @workgroup_size(8, 8)
 fn splineEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(splineOut);
@@ -505,7 +584,7 @@ fn splineEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
             color += centers[i].weight * (0.5 * squaredDistance * log(squaredDistance));
         }
     }
-    textureStore(splineOut, vec2<i32>(id.xy), color);
+    textureStore(splineOut, vec2<i32>(id.xy), limited(color));
 }
 `;
 
@@ -526,7 +605,7 @@ struct SplinePixelCenter {
 }
 @group(0) @binding(30) var<uniform> splinePixel: SplinePixel;
 @group(0) @binding(31) var<storage, read> splinePixelCenters: array<SplinePixelCenter>;
-
+${limitShader(32)}
 @fragment
 fn splinePixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
     let p = (input.uv * splinePixel.boxScale - splinePixel.origin) / splinePixel.scale;
@@ -538,7 +617,7 @@ fn splinePixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
             value += splinePixelCenters[i].weight * (0.5 * squaredDistance * log(squaredDistance));
         }
     }
-    let color = toSRGB(value, display.space);
+    let color = toSRGB(limited(value), display.space);
     let encoded = saturate(color.rgb + (ditherNoise(input.position.xy) - 0.5) / 255.0);
     return vec4<f32>(encoded * color.a, color.a);
 }
@@ -566,6 +645,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
             primitive: { topology: "triangle-list" },
         });
         this.pixelUniforms = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        this.limitUniforms = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
 
     encode(encoder, view, width, height) {
@@ -591,6 +671,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
             { binding: 0, resource: { buffer: this.displayUniforms } },
             { binding: 30, resource: { buffer: this.pixelUniforms } },
             { binding: 31, resource: { buffer: this.centerBuffer } },
+            { binding: 32, resource: { buffer: this.limitUniforms } },
         ]));
         pass.draw(3);
         pass.end();
@@ -601,6 +682,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
         this.slots = new Map();
         this.slotData = new ArrayBuffer(uniformSlotBytes * uniformSlots);
         this.packSources();
+        device.queue.writeBuffer(this.limitUniforms, 0, packedLimit(gradient.limit));
         this.pass = encoder.beginComputePass();
         const finest = levels[0];
         if (gradient.isEmpty) {
@@ -627,6 +709,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
                     { binding: 0, resource: { buffer: this.splineUniforms } },
                     { binding: 1, resource: { buffer: this.centerBuffer } },
                     { binding: 2, resource: this.view(level.values.textures[0]) },
+                    { binding: 3, resource: { buffer: this.limitUniforms } },
                 ]));
                 this.pass.dispatchWorkgroups(Math.ceil(level.width / 8), Math.ceil(level.height / 8));
             }
@@ -895,14 +978,14 @@ struct Series {
 @group(0) @binding(0) var<uniform> series: Series;
 @group(0) @binding(1) var<storage, read> seriesTable: array<vec4f>;
 @group(0) @binding(2) var seriesOut: texture_storage_2d<rgba32float, write>;
-${seriesShader("series", "seriesTable")}
+${limitShader(3)}${seriesShader("series", "seriesTable")}
 @compute @workgroup_size(8, 8)
 fn seriesEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(seriesOut);
     if (id.x >= size.x || id.y >= size.y) {
         return;
     }
-    var color = seriesColor(series.window.xy + (vec2f(id.xy) + 0.5) / vec2f(size) * series.window.zw);
+    var color = limited(seriesColor(series.window.xy + (vec2f(id.xy) + 0.5) / vec2f(size) * series.window.zw));
     if (series.balanced == 1u && color.r < 0.0) {
         color = vec4f(color.rgb * 0.25, color.a);
     }
@@ -921,10 +1004,10 @@ struct SeriesPixel {
 }
 @group(0) @binding(30) var<uniform> seriesPixel: SeriesPixel;
 @group(0) @binding(31) var<storage, read> seriesPixelTable: array<vec4f>;
-${seriesShader("seriesPixel", "seriesPixelTable")}
+${limitShader(32)}${seriesShader("seriesPixel", "seriesPixelTable")}
 @fragment
 fn seriesPixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
-    let color = toSRGB(seriesColor(seriesPixel.window.xy + input.uv * seriesPixel.window.zw), display.space);
+    let color = toSRGB(limited(seriesColor(seriesPixel.window.xy + input.uv * seriesPixel.window.zw)), display.space);
     let encoded = saturate(color.rgb + (ditherNoise(input.position.xy) - 0.5) / 255.0);
     return vec4<f32>(encoded * color.a, color.a);
 }
@@ -949,6 +1032,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
             primitive: { topology: "triangle-list" },
         });
         this.pixelUniforms = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        this.limitUniforms = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
 
     encode(encoder, view, width, height) {
@@ -972,6 +1056,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
             { binding: 0, resource: { buffer: this.displayUniforms } },
             { binding: 30, resource: { buffer: this.pixelUniforms } },
             { binding: 31, resource: { buffer: this.tableBuffer } },
+            { binding: 32, resource: { buffer: this.limitUniforms } },
         ]));
         pass.draw(3);
         pass.end();
@@ -982,6 +1067,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         this.slots = new Map();
         this.slotData = new ArrayBuffer(uniformSlotBytes * uniformSlots);
         this.packSources();
+        device.queue.writeBuffer(this.limitUniforms, 0, packedLimit(gradient.limit));
         this.pass = encoder.beginComputePass();
         if (gradient.isEmpty) {
             this.fill(levels[0], [0, 0, 0, 0]);
@@ -1002,6 +1088,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
                     { binding: 0, resource: { buffer: this.seriesUniforms } },
                     { binding: 1, resource: { buffer: this.tableBuffer } },
                     { binding: 2, resource: this.view(level.values.textures[0]) },
+                    { binding: 3, resource: { buffer: this.limitUniforms } },
                 ]));
                 this.pass.dispatchWorkgroups(Math.ceil(level.width / 8), Math.ceil(level.height / 8));
             }
@@ -1284,6 +1371,9 @@ function seriesPart(x, y, width, height) {
     return [...corner, opposite[0] - corner[0], opposite[1] - corner[1]];
 }
 
+// The views that show a part of the spline or of the series in place of the whole gradient.
+const PART_VIEWS = ["plane", "term", "partial", "seriesTerm"];
+
 // Whether the series' box shows something of its own in place of the gradient: its table, or the box among its
 // mirror images. Stops aren't edited there.
 const seriesShows = view => view.model === "series" && (state.view === "table" || state.view === "mirror") ? state.view : null;
@@ -1298,16 +1388,18 @@ function gradientData(model, influence = false) {
     state.stops.forEach((stop, i) => points.push(...colors[i], ...(model === "series" ? seriesPoint(stop) : stop.p), formula ? 0 : spreadRadius(stop), 0));
     const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
     const perPixel = !influence && state.splineDrawing === "pixel";
+    // The whole gradient is kept to the stops' colors, if it's kept at all: not a part of it, nor one number.
+    const limit = !influence && state.limit !== "none" && colors.length && !PART_VIEWS.includes(state.view) ? stopLimits(colors) : null;
     return {
         space: influence ? spaceIndex("srgb-linear") : spaceIndex(state.space), resolution: solveResolution(), model,
         isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
         isOpaque: colors.every(c => c[3] >= 1),
-        ...(model === "spline" ? { spline: rendererSpline(colors, influence), perPixel } : {}),
+        ...(model === "spline" ? { spline: rendererSpline(colors, influence), perPixel, limit } : {}),
         ...(model === "average" ? { average: averageCenters(colors), perPixel } : {}),
         // The parts of the series' box the grid covers and the view shows. Among its mirror images the series' box
         // is the middle third of what's drawn, which only the table draws.
         ...(model === "series" ? {
-            series: rendererSeries(colors, influence), perPixel: perPixel || (!influence && state.view === "mirror"),
+            series: rendererSeries(colors, influence), limit, perPixel: perPixel || (!influence && state.view === "mirror"),
             seriesGrid: seriesPart(...viewWindow()),
             shown: !influence && state.view === "mirror" ? [-1, -1, 3, 3] : seriesPart(0, 0, 1, 1),
         } : {}),
@@ -1819,6 +1911,8 @@ function updateControls() {
     $("powerRow").hidden = !state.models.includes("average");
     $("cosines").value = String(state.cosines);
     $("cosinesRow").hidden = !state.models.includes("series");
+    $("limit").value = state.limit;
+    $("limitRow").hidden = !state.models.includes("spline") && !state.models.includes("series");
     $("outside").value = state.outside;
     $("outsideRow").hidden = !state.models.includes("series");
     $("cutRow").hidden = state.view !== "partial";
@@ -1927,6 +2021,10 @@ $("splineDrawing").addEventListener("change", () => {
 });
 $("power").addEventListener("change", () => {
     state.power = Number($("power").value);
+    changed();
+});
+$("limit").addEventListener("change", () => {
+    state.limit = $("limit").value;
     changed();
 });
 $("outside").addEventListener("change", () => {
@@ -2217,6 +2315,8 @@ EXTRA.numbers = (view, readout) => {
             ? ` Past the stops' colors, in Oklab: ${parts.map(([name, value]) => `${value.toFixed(3)} ${name}`).join(", ")}; the ring marks where it's furthest.`
             : " Within the stops' colors.";
     }
+    if (view.renderer.gradient?.limit)
+        text += state.limit === "ease" ? " Eased into the stops' colors, component by component." : " Clamped to the stops' colors, component by component.";
     if (view.model === "spline" && state.stops.length)
         text += "\n\n" + coefficientsText(viewSpline(currentSpline()));
     if (view.model === "series" && state.stops.length)

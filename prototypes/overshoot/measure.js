@@ -14,10 +14,32 @@ test("measure", async t => {
             // Fills in the readout's stats and how far it's past the stops' colors.
             numbersText(view);
             const { past, stats } = readout;
-            rows.push({
+            const row = {
                 preset: name, model: view.model, lighter: past?.lighter ?? 0, darker: past?.darker ?? 0, moreColorful: past?.moreColorful ?? 0,
                 worst: past?.worst ?? 0, outside: stats.outside / stats.count, furthest: stats.furthest,
-            });
+            };
+            rows.push(row);
+            // For the models that can be kept to the stops' colors: how much of the box clamping and easing change by
+            // 0.02 or more in any component, which is five steps of 8-bit color, how far at most, and what's still
+            // outside the gamut after.
+            if (view.model !== "spline" && view.model !== "series")
+                continue;
+            const free = readout.values.slice();
+            for (const kind of ["clamp", "ease"]) {
+                state.limit = kind;
+                changed();
+                const limited = await grab(index);
+                numbersText(view);
+                let moved = 0, furthest = 0;
+                for (let i = 0; i < free.length; i += 4) {
+                    const most = Math.max(...[0, 1, 2, 3].map(k => Math.abs(limited.values[i + k] - free[i + k])));
+                    moved += most >= 0.02;
+                    furthest = Math.max(furthest, most);
+                }
+                row[kind] = { moved: moved / (free.length / 4), furthest, outside: limited.stats.outside / limited.stats.count, worst: limited.past?.worst ?? 0 };
+            }
+            state.limit = "none";
+            changed();
         }
         t.ok(!gpuError, `${name}: ${gpuError}`);
     }
