@@ -107,6 +107,18 @@ def main():
         cells = [f"{100 * by[preset, model][kind]['moved']:.0f}%, then {100 * by[preset, model][kind]['outside']:.0f}%"
                  for model in ("spline", "series") for kind in ("clamp", "ease")]
         print(f"| {preset} | " + " | ".join(cells) + " |")
+    print()
+    tense = [row for row in rows if "tension" in row]
+    by = {(row["preset"], row["model"]): row for row in rows}
+    tensions = list(tense[0]["tension"]) if tense else []
+    print("The series with tension: how far past the stops' colors, and the share outside sRGB. The harmonic grid's for"
+          " comparison:\n")
+    print("| Preset | None | " + " | ".join(tensions) + " | Harmonic grid |")
+    print("|---|---|" + "---|" * len(tensions) + "---|")
+    cell = lambda entry: f"{entry['worst']:.3f}, {100 * entry['outside']:.0f}%"
+    for row in tense:
+        cells = [cell(row)] + [cell(row["tension"][tension]) for tension in tensions] + [cell(by[row["preset"], "harmonic"])]
+        print(f"| {row['preset']} | " + " | ".join(cells) + " |")
 
 
 if __name__ == "__main__":

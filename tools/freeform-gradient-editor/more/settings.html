@@ -25,6 +25,20 @@
                 </select>
                 <span class="note">for the spline and the series</span>
             </div>
+            <div id="tensionRow" class="row" title="How much the biharmonic series' sheet is also a stretched skin: ∆²u − τ²∆u = 0, each cosine divided by λ(λ + τ²) in place of λ². The number is τ times the box's shorter side. Nearer a stop than one over it, the sheet is as stiff as with none, so the color is still level at the stop; further away it's the harmonic model's skin, which can't go past the stops' colors. More tension overshoots less, and shows each stop more as a spot.">
+                <label for="tension">Tension</label>
+                <select id="tension">
+                    <option value="0">None</option>
+                    <option>1</option>
+                    <option>2</option>
+                    <option>4</option>
+                    <option>8</option>
+                    <option>16</option>
+                    <option>32</option>
+                    <option>64</option>
+                </select>
+                <span class="note">for the series</span>
+            </div>
             <div id="outsideRow" class="row" title="What the biharmonic series does with a stop outside the box. Mirrored in: the box's edges are mirrors, so the stop counts as if it were where its reflection is inside; dragged out past an edge, its effect turns back. The box grows: the series is worked out for the least box that holds the gradient box and every stop, and only the gradient box is drawn, so the stop acts from where it is. Then the mirrors are at the bigger box's edges, the gradient no longer meets the real edges flat on that side, and the table's cosines are spread over the bigger box.">
                 <label for="outside">Stops outside</label>
                 <select id="outside">

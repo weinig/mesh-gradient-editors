@@ -606,6 +606,20 @@ input.percent { width: 64px; }
                 </select>
                 <span class="note">for the spline and the series</span>
             </div>
+            <div id="tensionRow" class="row" title="How much the biharmonic series' sheet is also a stretched skin: ∆²u − τ²∆u = 0, each cosine divided by λ(λ + τ²) in place of λ². The number is τ times the box's shorter side. Nearer a stop than one over it, the sheet is as stiff as with none, so the color is still level at the stop; further away it's the harmonic model's skin, which can't go past the stops' colors. More tension overshoots less, and shows each stop more as a spot.">
+                <label for="tension">Tension</label>
+                <select id="tension">
+                    <option value="0">None</option>
+                    <option>1</option>
+                    <option>2</option>
+                    <option>4</option>
+                    <option>8</option>
+                    <option>16</option>
+                    <option>32</option>
+                    <option>64</option>
+                </select>
+                <span class="note">for the series</span>
+            </div>
             <div id="outsideRow" class="row" title="What the biharmonic series does with a stop outside the box. Mirrored in: the box's edges are mirrors, so the stop counts as if it were where its reflection is inside; dragged out past an edge, its effect turns back. The box grows: the series is worked out for the least box that holds the gradient box and every stop, and only the gradient box is drawn, so the stop acts from where it is. Then the mirrors are at the bigger box's edges, the gradient no longer meets the real edges flat on that side, and the table's cosines are spread over the bigger box.">
                 <label for="outside">Stops outside</label>
                 <select id="outside">
@@ -5303,6 +5317,8 @@ function acceptsState(data) {
     data.normalization = !!data.normalization;
     if (!LIMITS.includes(data.limit))
         data.limit = "none";
+    if (!SERIES_TENSIONS.includes(data.tension))
+        data.tension = 0;
     if (!SERIES_OUTSIDE.includes(data.outside))
         data.outside = "mirror";
     if (!AVERAGE_POWERS.includes(data.power))
@@ -5323,6 +5339,7 @@ function presetState(index) {
         splineDrawing: state?.splineDrawing ?? "pixel",
         normalization: state?.normalization ?? false,
         limit: state?.limit ?? "none",
+        tension: state?.tension ?? 0,
         outside: state?.outside ?? "mirror",
         power: state?.power ?? 2,
         cosines: state?.cosines ?? SERIES_MOST,
@@ -5795,20 +5812,38 @@ function seriesSummed(alpha, t) {
     return (cosh * (1 + alpha * coth) - alpha * (1 - t) * sinh) / (2 * alpha ** 3);
 }
 
+// Tension: the sheet is also a stretched skin, ∆²u − τ²∆u = 0, which divides each cosine by λ (λ + τ²) in place of
+// λ². τ is one over a length, here in the box's shorter side: nearer a stop than that length the sheet is as stiff as
+// before, so a stop still holds it at a point, and further away it's the harmonic model's skin, which can't go past
+// what holds it. 0 is no tension. Each of these is τ times the box's shorter side.
+const SERIES_TENSIONS = [0, 1, 2, 4, 8, 16, 32, 64];
+
+// Σ over every n, negative too, of cos(n π t) / (a² + (n π)²), for t from 0 to 2 and a over 0, in falling
+// exponentials: cosh(a (1 − t)) / (a sinh a).
+const seriesOnce = (a, t) => (Math.exp(-a * t) + Math.exp(-a * (2 - t))) / (a * (1 - Math.exp(-2 * a)));
+
+// As seriesSummed and seriesQuartic, with tension: 1 / (λ (λ + β²)) is (1 / λ − 1 / (λ + β²)) / β², and each of
+// those sums in closed form. β is τ times the length the sum is along, and over 0.
+const tenseSummed = (alpha, beta, t) => (seriesOnce(alpha, t) - seriesOnce(Math.hypot(alpha, beta), t)) / (beta * beta);
+const tenseQuartic = (beta, t) => (1 / 3 - t + t * t / 2 - seriesOnce(beta, t) + 1 / (beta * beta)) / (beta * beta);
+
 // The most terms of the sum that's left. Where two stops are far apart its terms fall off so fast that a few dozen
 // are enough; at a stop's own place they fall off as 1 / m³, and this many leave less than a billionth.
 const SERIES_TERMS = 4000;
 
 // G between (x, y) and (px, py) in a box `width` by `height`, the sum down the box in closed form and the sum
 // across it term by term. cos(a) cos(b) is half the cosines of the difference and of the sum, hence the two of each.
-function pullAcross(width, height, x, y, px, py) {
+function pullAcross(width, height, x, y, px, py, tension) {
+    const beta = tension * height;
+    const whole = beta ? t => tenseQuartic(beta, t) : seriesQuartic;
+    const summed = beta ? (alpha, t) => tenseSummed(alpha, beta, t) : seriesSummed;
     const apart = Math.abs(y - py) / height, together = (y + py) / height;
     // Each term falls off as e to the minus α times this.
     const nearest = Math.min(apart, together, 2 - together);
-    let sum = 0.5 * (seriesQuartic(apart) + seriesQuartic(together));
+    let sum = 0.5 * (whole(apart) + whole(together));
     for (let m = 1; m <= SERIES_TERMS; ++m) {
         const alpha = m * Math.PI * height / width;
-        sum += Math.cos(m * Math.PI * x / width) * Math.cos(m * Math.PI * px / width) * (seriesSummed(alpha, apart) + seriesSummed(alpha, together));
+        sum += Math.cos(m * Math.PI * x / width) * Math.cos(m * Math.PI * px / width) * (summed(alpha, apart) + summed(alpha, together));
         if (alpha * nearest > 36)
             break;
     }
@@ -5816,12 +5851,12 @@ function pullAcross(width, height, x, y, px, py) {
 }
 
 // G between two points of the box, exactly: summed in closed form whichever way leaves the fewer terms.
-function seriesPull(width, height, [x, y], [px, py]) {
+function seriesPull(width, height, [x, y], [px, py], tension = 0) {
     const nearestDown = Math.min(Math.abs(y - py), y + py, 2 * height - y - py);
     const nearestAcross = Math.min(Math.abs(x - px), x + px, 2 * width - x - px);
     const down = nearestDown * height, across = nearestAcross * width;
     return down > across || (down === across && width <= height)
-        ? pullAcross(width, height, x, y, px, py) : pullAcross(height, width, y, x, py, px);
+        ? pullAcross(width, height, x, y, px, py, tension) : pullAcross(height, width, y, x, py, px, tension);
 }
 
 // A place folded into 0 to `length`, as the box's mirrors show it: the box's edges are mirrors, so the plane is
@@ -5873,13 +5908,13 @@ function seriesPlaces() {
 // G between each two stops: worked out once for each change to where the stops are or to the box.
 let seriesPulls = null;
 function pullsBetween({ size, places }) {
-    const key = JSON.stringify([size, places.map(place => place.position)]);
+    const key = JSON.stringify([size, places.map(place => place.position), state.tension]);
     if (seriesPulls?.key !== key) {
         const count = places.length;
         const pulls = new Float64Array(count * count);
         for (let i = 0; i < count; ++i) {
             for (let j = i; j < count; ++j)
-                pulls[i * count + j] = pulls[j * count + i] = seriesPull(...size, places[i].position, places[j].position);
+                pulls[i * count + j] = pulls[j * count + i] = seriesPull(...size, places[i].position, places[j].position, state.tension);
         }
         seriesPulls = { key, pulls };
     }
@@ -5898,6 +5933,7 @@ function fitSeries(colors) {
     const result = {
         size, origin, places: places.map(place => place.position), stops: places.map(place => place.stop),
         moved: places.map(place => place.moved), weights: places.map(() => [0, 0, 0, 0]), constant: [0, 0, 0, 0],
+        tension: state.tension,
     };
     if (!count)
         return result;
@@ -5920,7 +5956,7 @@ function fitSeries(colors) {
 }
 
 // The series as its table of cosines, `cosines` each way: four components for each m and n, m first, the one for m
-// and n being ε(m) ε(n) / λ² Σ wᵢ cos(m π pᵢ.x / W) cos(n π pᵢ.y / H). The first is the constant. A series that is
+// and n being ε(m) ε(n) / (λ (λ + τ²)) Σ wᵢ cos(m π pᵢ.x / W) cos(n π pᵢ.y / H). The first is the constant. A series that is
 // `single` is one cosine alone, with an amplitude of 1.
 function seriesTable(series, cosines) {
     const table = new Float32Array(cosines * cosines * 4);
@@ -5930,14 +5966,15 @@ function seriesTable(series, cosines) {
         table.fill(1, (m * cosines + n) * 4, (m * cosines + n) * 4 + 3);
         return table;
     }
-    const [width, height] = series.size;
+    const [width, height] = series.size, tension = series.tension ?? 0;
     const across = series.places.map(([x]) => Array.from({ length: cosines }, (_, m) => Math.cos(m * Math.PI * x / width)));
     const down = series.places.map(([, y]) => Array.from({ length: cosines }, (_, n) => Math.cos(n * Math.PI * y / height)));
     for (let m = 0; m < cosines; ++m) {
         for (let n = 0; n < cosines; ++n) {
             if (!m && !n)
                 continue;
-            const scale = (m ? 2 : 1) * (n ? 2 : 1) / ((m * Math.PI / width) ** 2 + (n * Math.PI / height) ** 2) ** 2;
+            const lambda = (m * Math.PI / width) ** 2 + (n * Math.PI / height) ** 2;
+            const scale = (m ? 2 : 1) * (n ? 2 : 1) / (lambda * (lambda + tension * tension));
             for (let i = 0; i < series.places.length; ++i) {
                 const wave = scale * across[i][m] * down[i][n];
                 for (let k = 0; k < 4; ++k)
@@ -5967,7 +6004,7 @@ function tableColor(table, cosines, cut, [u, v]) {
 // once for each change to the stops, the box, its edges, the space or the table's size.
 let fittedSeries = null;
 function currentSeries() {
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space, seriesBox(), state.cosines]);
+    const key = JSON.stringify([state.stops, state.width, state.height, state.space, seriesBox(), state.cosines, state.tension]);
     if (fittedSeries?.key !== key) {
         const series = fitSeries(stopColors());
         fittedSeries = { key, series, table: seriesTable(series, state.cosines) };
@@ -6386,6 +6423,9 @@ function pullSeries(series) {
         for (let j = 0; j <= 24; ++j)
             furthest = Math.max(furthest, Math.abs(tableColor(table, 16, 16, [i / 24, j / 24])[0]));
     }
+    // With tension it's a peak at the stop, which a small table rounds off: there it's G itself.
+    if (center >= 0)
+        furthest = Math.max(furthest, Math.abs(seriesPull(...series.size, series.places[center], series.places[center], series.tension)));
     const scale = furthest > 0 ? 1 / furthest : 0;
     return {
         ...unit, cosines: state.cosines, cut: state.cosines, balanced: true,
@@ -7726,7 +7766,7 @@ const MODEL_ABOUT = {
         spec: "A spec would define the formula, how positions are normalized, and what happens when stops share a position or sit on a line. Nothing depends on resolution, so engines can match each other apart from rounding.",
     },
     series: {
-        note: "The same stiff sheet as the thin plate spline (∆²u = 0), in a box whose edges are mirrors, so the sheet meets each edge flat. Such a sheet is a sum of the cosines that fit the box, and a stop's pull on it has a known amount of each, so the answer can be written down: a small solve for the stops' weights, as the spline has, then a table of cosines, added up here at every pixel. The whole series has no end, but its cosines shrink so fast that a small table is enough.",
+        note: "The same stiff sheet as the thin plate spline (∆²u = 0), in a box whose edges are mirrors, so the sheet meets each edge flat. Such a sheet is a sum of the cosines that fit the box, and a stop's pull on it has a known amount of each, so the answer can be written down: a small solve for the stops' weights, as the spline has, then a table of cosines, added up here at every pixel. The whole series has no end, but its cosines shrink so fast that a small table is enough. Tension, in Settings, makes the sheet a stretched skin as well (∆²u − τ²∆u = 0): near a stop it's still the stiff sheet, and further than 1/τ away it's the harmonic model's skin, so it goes less far past the stops' colors and each stop shows more as a spot.",
         pros: ["A formula, so every engine can match, to a stated tolerance", "As smooth as the spline", "Ends at the box's edges, so it stays bounded and overshoots less", "No special cases: one stop, stops on a line and stops outside the box all work", "Drawing cost doesn't grow with the number of stops"],
         cons: ["Still overshoots between and past the stops", "Depends on the box: the same stops in a box of another shape give other colors", "The table is cut off somewhere, which shows most at the stops", "Every stop affects the whole box", "As written here, no spread, no lines, and no edges but mirrors"],
         source: "The textbook series for a rectangular plate: Navier's double trigonometric series (1820), with cosines for edges that stay flat in place of his sines for edges that are pinned, and one of its two sums in closed form, as in Lévy's single series (1899). It's the model Finch, Snyder and Hoppe solve on a grid, in a box with mirrored edges.",
@@ -7771,7 +7811,7 @@ const VIEW_NOTES = {
     table: "The biharmonic series' gradient is a table of numbers: for each m and n, how much there is of the cosine with m half waves across the box and n down it, cos(m·π·x)·cos(n·π·y), in each of the color's components. This shows the table in place of the gradient, m across and n down from the top left. The darker a cell, the more of its cosine: black is the most there is of any, and each shade lighter is a tenth as much, down to a millionth. The top left cell is the constant, in the color it is: the gradient's average. The rest fall away fast, as one over the fourth power of how many waves they have, which is why a small table is enough. Click a cell to choose its cosine for One cosine. The other boxes show their gradients.",
     partial: "The biharmonic series' gradient from only the first few cosines of its table each way, by the slider. 1 is the constant alone, the gradient's average color, and each one more adds finer waves. The broad shape is there by 4 or 8; the rest only sharpen the bends at the stops, which is where what's cut off shows. Play runs through them. The other boxes show their gradients.",
     wave: "One cosine of the table alone: cos(m·π·x)·cos(n·π·y), with m half waves across the box and n down it, orange where it's above 0 and blue below. Every one of them meets each edge of the box flat, as a mirror there would have it, so any sum of them does too. Choose which with m and n, or by clicking a cell of the table. The other boxes show their gradients.",
-    pull: "The shape the sheet takes in the mirrored box when it's pulled at the selected stop and held back evenly everywhere else: the stop's G, scaled so that where it's furthest from 0 it's 1 or −1, orange above 0 and blue below. It's every cosine at once, each as much as it has at the stop, divided by its λ². The broadest waves get by far the most, so it's a broad tilt or bowl across the whole box and not a peak at the stop: the bend at the stop itself, which is the thin plate spline's U(r) = r²·log r, is too slight to see beside it. It averages 0 over the box, since the constant is kept apart. The gradient is the constant plus each stop's weights times its G, and it's only together that they come to each stop's color. The other boxes show their gradients.",
+    pull: "The shape the sheet takes in the mirrored box when it's pulled at the selected stop and held back evenly everywhere else: the stop's G, scaled so that where it's furthest from 0 it's 1 or −1, orange above 0 and blue below. It's every cosine at once, each as much as it has at the stop, divided by its λ². The broadest waves get by far the most, so it's a broad tilt or bowl across the whole box and not a peak at the stop: the bend at the stop itself, which is the thin plate spline's U(r) = r²·log r, is too slight to see beside it. With tension the broad waves get less, and it draws in toward a peak at the stop. It averages 0 over the box, since the constant is kept apart. The gradient is the constant plus each stop's weights times its G, and it's only together that they come to each stop's color. The other boxes show their gradients.",
     seriesTerm: "The biharmonic series' constant plus only the selected stop's term, its weights times its G. The constant is the gradient's average color; each stop's term pushes the color toward or away from its own around it, and the weights add up to 0, so the terms together leave the average alone. The other boxes show their gradients.",
     mirror: "The box's edges are mirrors, so the series doesn't end at them: past each edge is the box again, reflected, on and on across the plane. This draws the series over three boxes each way, the box itself in the middle. Each stop is a swatch where it is and a ring at each of its reflections. It's why the gradient meets each edge flat, and why a stop outside the box counts as if it were where its reflection is inside. With Stops outside set to The box grows, the series' box is bigger than the box, which is outlined inside it, and the mirrors are at the bigger box's edges. The other boxes show their gradients.",
     relaxation: "The harmonic model's finest grid, started from the stops' average color and relaxed without the pyramid: each step moves every texel toward the average of its four neighbors. The colors creep out from the stops a texel or two a step, so a fine grid would take hundreds of thousands of steps to settle. That's why the solve starts coarse. The other boxes show their gradients.",
@@ -8223,6 +8263,8 @@ function updateControls() {
     $("limitRow").hidden = !state.models.includes("spline") && !state.models.includes("series");
     $("outside").value = state.outside;
     $("outsideRow").hidden = !state.models.includes("series");
+    $("tension").value = String(state.tension);
+    $("tensionRow").hidden = !state.models.includes("series");
     $("cutRow").hidden = state.view !== "partial";
     $("cut").max = String(state.cosines);
     $("cut").value = String(Math.min(state.cut, state.cosines));
@@ -8333,6 +8375,10 @@ $("power").addEventListener("change", () => {
 });
 $("limit").addEventListener("change", () => {
     state.limit = $("limit").value;
+    changed();
+});
+$("tension").addEventListener("change", () => {
+    state.tension = Number($("tension").value);
     changed();
 });
 $("outside").addEventListener("change", () => {
@@ -9008,6 +9054,7 @@ function seriesText() {
         `The series, from ${cut} × ${cut} cosines${cut < cosines ? ` of the table's ${cosines} × ${cosines}` : ""}: cut off there, it's off the stops' colors by at most ${off.toPrecision(2)} at the stops, in the color's components.`
             + (outside.length ? ` Stop${outside.length > 1 ? "s" : ""} ${outside.join(" and ")} ${outside.length > 1 ? "are" : "is"} outside the series' box, and taken where its mirrors show ${outside.length > 1 ? "them" : "it"}.` : "")
             + (grown ? ` The series' box has grown to ${grown} of the box, to take in the stops outside it.` : "")
+            + (series.tension ? ` With a tension of ${series.tension}, it's the harmonic model's skin further from a stop than ${(100 / series.tension).toPrecision(2)}% of the box's shorter side.` : "")
             + " Its constant and the stops' weights:",
         ["", ...labels].join("\t"),
         row("c", series.constant),
@@ -9086,7 +9133,7 @@ function shareSplines() {
 // four stops to a fit.
 let fittedSeriesShares = null;
 function shareTables() {
-    const key = JSON.stringify([state.stops.map(stop => stop.p), state.width, state.height, seriesBox(), state.cosines]);
+    const key = JSON.stringify([state.stops.map(stop => stop.p), state.width, state.height, seriesBox(), state.cosines, state.tension]);
     if (fittedSeriesShares?.key !== key) {
         const tables = [];
         for (let first = 0; first < state.stops.length; first += 4)

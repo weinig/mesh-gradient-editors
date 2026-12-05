@@ -40,6 +40,22 @@ test("measure", async t => {
             }
             state.limit = "none";
             changed();
+            // For the series: the same with each tension.
+            if (view.model !== "series")
+                continue;
+            row.tension = {};
+            for (const tension of SERIES_TENSIONS.slice(1)) {
+                state.tension = tension;
+                changed();
+                const tense = await grab(index);
+                numbersText(view);
+                let moved = 0;
+                for (let i = 0; i < free.length; i += 4)
+                    moved = Math.max(moved, ...[0, 1, 2, 3].map(k => Math.abs(tense.values[i + k] - free[i + k])));
+                row.tension[tension] = { worst: tense.past?.worst ?? 0, outside: tense.stats.outside / tense.stats.count, moved };
+            }
+            state.tension = 0;
+            changed();
         }
         t.ok(!gpuError, `${name}: ${gpuError}`);
     }

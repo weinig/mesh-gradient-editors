@@ -131,6 +131,64 @@ Interpolating in oklab:
   to the stops' range can still be more than the alpha it's divided by. A rule would have to limit the color as it's
   drawn, not as it's interpolated.
 
+## Tension
+
+The editor's Tension setting makes the series' sheet a stretched skin as well: ∆²u − τ²∆u = 0, each cosine divided
+by λ(λ + τ²) in place of λ². It's the spline in tension (Schweikert 1966; in two dimensions Franke 1985, and
+Mitášová and Mitáš 1993), in the box. Nearer a stop than 1/τ it's the stiff sheet still, so a stop holds a point;
+further away it's the harmonic model's skin. The number is τ times the box's shorter side. `measure.py` prints, for
+each, how far past the stops' colors the series goes and the share of the box outside sRGB.
+
+Interpolating in oklab:
+
+| Preset | None | 1 | 2 | 4 | 8 | 16 | 32 | 64 | Harmonic grid |
+|---|---|---|---|---|---|---|---|---|---|
+| Four stops | 0.064, 31% | 0.063, 30% | 0.059, 28% | 0.047, 20% | 0.017, 11% | 0.001, 0% | 0, 0% | 0, 0% | 0, 0% |
+| Three stops | 0.060, 20% | 0.059, 19% | 0.056, 18% | 0.044, 14% | 0.016, 3% | 0.001, 0% | 0, 0% | 0, 0% | 0, 0% |
+| Six stops | 0.066, 8% | 0.066, 8% | 0.064, 7% | 0.059, 4% | 0.040, 0% | 0.004, 0% | 0, 0% | 0, 0% | 0, 0% |
+| Scattered sunset | 0.028, 16% | 0.028, 15% | 0.029, 14% | 0.031, 7% | 0.029, 0% | 0.016, 0% | 0.002, 0% | 0, 0% | 0, 0% |
+| Two stops close together | 1.240, 62% | 1.114, 60% | 0.836, 57% | 0.335, 48% | 0.114, 4% | 0.031, 0% | 0.003, 0% | 0, 0% | 0, 0% |
+| Stops on a line | 0.076, 30% | 0.075, 28% | 0.072, 25% | 0.058, 17% | 0.023, 9% | 0.002, 0% | 0, 0% | 0, 0% | 0, 0% |
+| Stops in one corner | 0.187, 76% | 0.174, 76% | 0.142, 75% | 0.068, 65% | 0.057, 34% | 0.029, 13% | 0.002, 0% | 0, 0% | 0, 0% |
+| Spread | 0.071, 34% | 0.070, 34% | 0.065, 31% | 0.049, 11% | 0.017, 0% | 0.002, 0% | 0, 0% | 0, 0% | 0, 0% |
+| Opacity | 0.823, 80% | 0.803, 80% | 0.764, 80% | 0.630, 78% | 0.394, 70% | 0.069, 6% | 0.007, 0% | 0, 0% | 0, 0% |
+| A color wheel | 0.143, 99% | 0.139, 99% | 0.129, 99% | 0.100, 99% | 0.045, 97% | 0.005, 88% | 0, 27% | 0, 3% | 0, 0% |
+| Stops just outside the box | 0.053, 43% | 0.050, 43% | 0.042, 41% | 0.026, 31% | 0.008, 16% | 0.005, 0% | 0.001, 0% | 0, 0% | 0, 0% |
+| Thin box | 0.065, 35% | 0.055, 33% | 0.039, 26% | 0.017, 15% | 0.002, 0% | 0, 0% | 0, 0% | 0, 0% | 0, 0% |
+| Missing components | 0.050, 56% | 0.050, 54% | 0.049, 47% | 0.044, 42% | 0.027, 37% | 0.002, 26% | 0, 5% | 0, 1% | 0, 0% |
+| Finch et al., Figure 8: two points make a ramp | 0.113, 4% | 0.109, 3% | 0.099, 3% | 0.070, 1% | 0.020, 0% | 0.003, 0% | 0, 0% | 0, 0% | 0, 0% |
+
+Interpolating in srgb, where "past the stops' colors" is still measured in Oklab, so what's left at the right is
+from mixing in srgb and isn't overshoot:
+
+| Preset | None | 1 | 2 | 4 | 8 | 16 | 32 | 64 | Harmonic grid |
+|---|---|---|---|---|---|---|---|---|---|
+| Four stops | 0.057, 23% | 0.056, 22% | 0.053, 21% | 0.045, 15% | 0.032, 10% | 0.017, 0% | 0.005, 0% | 0.001, 0% | 0, 0% |
+| Three stops | 0.122, 17% | 0.116, 16% | 0.101, 15% | 0.068, 13% | 0.037, 5% | 0.015, 0% | 0.004, 0% | 0.001, 0% | 0, 0% |
+| Six stops | 0.064, 5% | 0.063, 4% | 0.061, 4% | 0.054, 3% | 0.036, 1% | 0.004, 0% | 0, 0% | 0, 0% | 0, 0% |
+| Scattered sunset | 0.021, 13% | 0.021, 12% | 0.022, 10% | 0.024, 2% | 0.024, 0% | 0.014, 0% | 0.002, 0% | 0, 0% | 0, 0% |
+| Two stops close together | 1.160, 63% | 1.066, 62% | 0.852, 59% | 0.421, 50% | 0.221, 5% | 0.130, 0% | 0.053, 0% | 0, 0% | 0, 0% |
+| Stops on a line | 0.027, 19% | 0.026, 16% | 0.025, 12% | 0.022, 8% | 0.012, 3% | 0.001, 0% | 0, 0% | 0, 0% | 0, 0% |
+| Stops in one corner | 0.260, 56% | 0.186, 55% | 0.101, 53% | 0.051, 40% | 0.046, 25% | 0.025, 1% | 0.002, 0% | 0, 0% | 0, 0% |
+| Spread | 0.060, 17% | 0.059, 17% | 0.054, 15% | 0.041, 4% | 0.023, 0% | 0.023, 0% | 0.023, 0% | 0.023, 0% | 0.023, 0% |
+| Opacity | 2.911, 82% | 2.911, 82% | 2.910, 81% | 2.911, 79% | 2.442, 70% | 0.116, 7% | 0.094, 0% | 0.078, 0% | 0.073, 0% |
+| A color wheel | 0.939, 99% | 0.929, 99% | 0.890, 99% | 0.165, 98% | 0.013, 96% | 0.003, 82% | 0, 0% | 0, 0% | 0, 0% |
+| Stops just outside the box | 0.089, 39% | 0.088, 39% | 0.086, 37% | 0.079, 31% | 0.062, 15% | 0.045, 0% | 0.034, 0% | 0.028, 0% | 0.018, 0% |
+| Thin box | 0.097, 15% | 0.092, 14% | 0.084, 13% | 0.074, 12% | 0.065, 0% | 0.058, 0% | 0.053, 0% | 0.048, 0% | 0.046, 0% |
+| Missing components | 0.082, 67% | 0.082, 66% | 0.082, 64% | 0.077, 58% | 0.072, 21% | 0.072, 1% | 0.072, 0% | 0.072, 0% | 0.071, 0% |
+| Finch et al., Figure 8: two points make a ramp | 0.133, 3% | 0.128, 3% | 0.116, 2% | 0.081, 1% | 0.019, 0% | 0.002, 0% | 0, 0% | 0, 0% | 0, 0% |
+
+- **It does bring the overshoot down to nothing,** steadily, and at 32 it's under what shows in every preset but "Opacity".
+- **But not early.** Up to 4 little changes: in oklab "Four stops" goes from 0.064 to 0.047, and "Scattered sunset"
+  gets slightly worse. At 8 more than half the presets are still over 0.02, and at 16 three are. That's a length
+  of a sixteenth of the box's shorter side, less than the stops are apart.
+- **By then each stop is a spot.** Further than 1/τ from every stop the skin has nothing to hold it but points, and
+  a point can't hold a skin: the color there falls back to the box's average. Drawn from the formula in srgb, the
+  spread of the box's colors about their average is 91% of what it was at 8 for "Six stops", 82% at 16 and 63% at
+  64, and for "Scattered sunset" 84%, 74% and 56%. At 16 every stop is a soft dot on a muted ground.
+- **So there's no good middle.** The tension that removes the overshoot is past the one that keeps the gradient.
+  The harmonic grid avoids the same end only because its stops hold discs, not points.
+
 ## What it doesn't cover
 
 How each looks. The weighted average is level at every stop and carries no slope past them, so its stops show as
@@ -139,3 +197,6 @@ here weighs that against the overshoot.
 
 Limits that aren't component by component: gamut mapping in place of clamping, or a limit on the color as it's
 drawn. And limiting the biharmonic grid, which has no setting for it.
+
+Tension with stops that hold a disc, which is what would keep the color between the stops: the series has no
+spread. And a tension that differs from place to place.
