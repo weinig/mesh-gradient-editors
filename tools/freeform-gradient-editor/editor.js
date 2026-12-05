@@ -757,7 +757,7 @@ function seriesSummed(alpha, t) {
 // λ². τ is one over a length, here in the box's shorter side: nearer a stop than that length the sheet is as stiff as
 // before, so a stop still holds it at a point, and further away it's the harmonic model's skin, which can't go past
 // what holds it. 0 is no tension. Each of these is τ times the box's shorter side.
-const SERIES_TENSIONS = [0, 1, 2, 4, 8, 16, 32, 64];
+const SERIES_TENSIONS = [0, 1, 2, 4, 8, 12, 16, 24, 32, 64];
 
 // Σ over every n, negative too, of cos(n π t) / (a² + (n π)²), for t from 0 to 2 and a over 0, in falling
 // exponentials: cosh(a (1 − t)) / (a sinh a).
@@ -2219,9 +2219,10 @@ __COMMON_CONTROLS__
 //   freeform-gradient( <color-interpolation-method>? , <freeform-color-stop># )
 //   <freeform-color-stop> = <color> <position> [ / <number> ]?
 //
-// With another model first, a made-up one, in which the series is biharmonic with no spreads:
+// With another model first, a made-up one, in which the series is biharmonic, with its tension if it has any, and
+// its spreads if its stops hold discs:
 //
-//   freeform-gradient( [ biharmonic | harmonic ] in <space> , <stop># )
+//   freeform-gradient( [ biharmonic [ tension <number> ]? | harmonic | average ] in <space> , <stop># )
 //   <stop> = <color> <position> [ spread <percentage> ]?
 
 const number = v => String(Math.round(v * 100) / 100 || 0);
@@ -2263,7 +2264,9 @@ function cssText() {
         return splineCSS();
     // The series is the biharmonic model, and it and the average have nothing for a spread to do.
     const grid = model === "biharmonic" || model === "harmonic" || (model === "series" && state.seriesStops === "disc");
-    return `background-image: freeform-gradient(${[`${model === "series" ? "biharmonic" : model} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid))].join(",\n    ")});`;
+    // The series' tension is made up too: a number after the model.
+    const name = model === "series" ? "biharmonic" + (state.tension ? ` tension ${state.tension}` : "") : model;
+    return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid))].join(",\n    ")});`;
 }
 
 // MARK: - More under each box and the pointer

@@ -7,6 +7,7 @@ box, which is inverse distance weighting.
     python3 prototypes/overshoot/measure.py                  in oklab, the grid models' stops as discs
     python3 prototypes/overshoot/measure.py --stops texel    the grid models' stops as points
     python3 prototypes/overshoot/measure.py --space srgb
+    python3 prototypes/overshoot/least_tension.py            no browser: the least tension each preset needs
 
 It opens the built freeform editor in Safari as the tests do, reads each box back, and prints two tables. Build the
 editor first.
@@ -230,7 +231,47 @@ colors are from their average as a share of the harmonic grid's.
 - **What's left.** "Spread" stays at 0.09 until the tension is high: its two discs overlap, and where each is cut
   off its rim isn't held level. Past 16 a little overshoot comes back, mostly 0.002 to 0.004, from the ring being points
   and the table being cut off at 64 cosines. And the ring is a stand-in: nine places a stop, each pair of which is
-  a sum of its own, so the solve grows.
+  a sum of its own. It's still quick: for 24 stops, 216 places and 23,436 sums, 0.16 seconds in JavaScriptCore.
+- **It looks as the numbers say.** In the editor, "Six stops" with discs and a tension of 8 is the untensioned
+  gradient a little calmer; at 16 each stop is a soft blob and the ground between is muted, but well short of the
+  harmonic grid's gray. "Two stops close together" goes from a box split in black and white to a dark and a light
+  patch on gray.
+
+## Which tension
+
+`least_tension.py` asks whether the tension a gradient needs follows from its stops, which would leave nothing to
+choose. For each preset with opaque sRGB stops it finds the least tension, of 0, 2, 3, 4, 6, 8, 12, 16, 24, 32 and
+48, at which the series stays within 0.01 of the stops' components in srgb, with points and with discs of 1%. It
+runs the editor's own sums in JavaScriptCore's shell, with no browser.
+
+    python3 prototypes/overshoot/least_tension.py
+
+Distances are in the box's shorter side. "Colors kept" is how far the box's colors are from their average at that
+tension, against no tension.
+
+| Preset | Stops | Nearest stop: mean, least | Least tension: points, discs | Times the mean nearest, discs | Colors kept, discs |
+|---|---|---|---|---|---|
+| Four stops | 4 | 0.53, 0.53 | 16, 12 | 6.4 | 81% |
+| Three stops | 3 | 0.69, 0.67 | 12, 12 | 8.2 | 79% |
+| Six stops | 6 | 0.55, 0.50 | 16, 12 | 6.6 | 89% |
+| Scattered sunset | 6 | 0.47, 0.42 | 32, 12 | 5.6 | 83% |
+| Two stops close together | 4 | 0.39, 0.15 | 24, 8 | 3.1 | 48% |
+| Stops on a line | 4 | 0.40, 0.40 | 16, 12 | 4.8 | 78% |
+| Stops in one corner | 4 | 0.28, 0.28 | 24, 24 | 6.7 | 56% |
+| Spread | 4 | 0.42, 0.42 | 12, 8 | 3.4 | 81% |
+| Stops just outside the box | 5 | 0.63, 0.59 | 16, 12 | 7.5 | 84% |
+| Thin box | 4 | 1.77, 1.71 | 8, 6 | 10.6 | 86% |
+| Finch et al., Figure 8: two points make a ramp | 2 | 0.50, 0.50 | 12, 8 | 4.0 | 78% |
+
+- **With discs it's 12 for most:** six of the eleven, with 6 or 8 for four and 24 for "Stops in one corner".
+  With points it's 8 to 32, and less even.
+- **It doesn't follow the stops' spacing.** Were the tension one over some share of the distance between stops,
+  the fifth column would be level; it runs from 3 to 11. "Stops in one corner" needs the most and its stops are
+  the nearest together, but "Two stops close together" needs less than most.
+- **It may follow the empty part of the box.** The preset that needs most has its stops to one side, and what
+  overshoots there is the sheet carrying their slope across the rest. That's one preset, and a guess.
+- **So a tension fixed in the box's shorter side, about 12, is a fair default,** and keeps about four fifths of
+  the colors in all but the two presets with stops close together. A spec could fix it, or take it as a number with that default. The editor's Tension has 12 and 24.
 
 ## What it doesn't cover
 

@@ -89,4 +89,11 @@ test("the Stops hold setting shows with the series, gives its stops a spread, an
     t.ok(!hasSpread(views[SERIES]), "with a point the series has no use for a spread");
     set("seriesStops", "disc");
     t.ok(hasSpread(views[SERIES]), "with a disc it has");
+    state.models = ["series"];
+    state.stops[0].spread = 30;
+    set("tension", 16);
+    t.ok(/freeform-gradient\(biharmonic tension 16 in /.test(cssText()), "the CSS has the tension");
+    t.ok(/ spread 30%/.test(cssText()), "and the spread");
+    set("tension", 0);
+    t.ok(/freeform-gradient\(biharmonic in /.test(cssText()), "and with no tension, none");
 });

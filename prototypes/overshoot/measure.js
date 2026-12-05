@@ -58,7 +58,7 @@ test("measure", async t => {
             row.discs = {};
             for (const [holds, into] of [["point", row.tension], ["disc", row.discs]]) {
                 state.seriesStops = holds;
-                for (const tension of SERIES_TENSIONS) {
+                for (const tension of [0, 1, 2, 4, 8, 16, 32, 64]) {
                     if (holds === "point" && !tension)
                         continue;
                     state.tension = tension;
