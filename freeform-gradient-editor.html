@@ -606,15 +606,15 @@ input.percent { width: 64px; }
                 </select>
                 <span class="note">for the spline and the series</span>
             </div>
-            <div id="seriesStopsRow" class="row" title="What a stop holds in the biharmonic series. A point: its point alone, with the slope there left free. A disc: out to its spread, at least 1% of the box's shorter side, as in the grid models. The series has only points to hold, so the disc is the stop's point and a ring of points around it, all its color, and the stiff sheet between them is all but level. With a disc a stop has a size, which is what lets it hold the sheet under tension.">
+            <div id="seriesStopsRow" class="row" title="What a stop holds in the thin plate spline and the biharmonic series. A point: its point alone, with the slope there left free. A disc: out to its spread, at least 1% of the box's shorter side, as in the grid models. Both have only points to hold, so the disc is the stop's point and a ring of points around it, all its color, and the stiff sheet between them is all but level. With a disc a stop has a size, which is what lets it hold the sheet under tension.">
                 <label for="seriesStops">Stops hold</label>
                 <select id="seriesStops">
                     <option value="point">A point</option>
                     <option value="disc">A disc</option>
                 </select>
-                <span class="note">for the series</span>
+                <span class="note">for the spline and the series</span>
             </div>
-            <div id="tensionRow" class="row" title="How much the biharmonic series' sheet is also a stretched skin: ∆²u − τ²∆u = 0, each cosine divided by λ(λ + τ²) in place of λ². The number is τ times the box's shorter side. Nearer a stop than one over it, the sheet is as stiff as with none, so the color is still level at the stop; further away it's the harmonic model's skin, which can't go past the stops' colors. More tension overshoots less, and shows each stop more as a spot.">
+            <div id="tensionRow" class="row" title="How much the sheet is also a stretched skin: ∆²u − τ²∆u = 0. The number is τ times the box's shorter side. Nearer a stop than one over it, the sheet is as stiff as with none, so the color is still level at the stop; further away it's the harmonic model's skin, which can't go past the stops' colors. More tension overshoots less, and shows each stop more as a spot. In the series each cosine is divided by λ(λ + τ²) in place of λ². The thin plate spline becomes the spline in tension, in the whole plane: its U is K0(τr) + ln(τr / 2) + γ, with no slope far from the stops, and it's the same in any box.">
                 <label for="tension">Tension</label>
                 <select id="tension">
                     <option value="0">None</option>
@@ -628,7 +628,7 @@ input.percent { width: 64px; }
                     <option>32</option>
                     <option>64</option>
                 </select>
-                <span class="note">for the series</span>
+                <span class="note">for the spline and the series</span>
             </div>
             <div id="outsideRow" class="row" title="What the biharmonic series does with a stop outside the box. Mirrored in: the box's edges are mirrors, so the stop counts as if it were where its reflection is inside; dragged out past an edge, its effect turns back. The box grows: the series is worked out for the least box that holds the gradient box and every stop, and only the gradient box is drawn, so the stop acts from where it is. Then the mirrors are at the bigger box's edges, the gradient no longer meets the real edges flat on that side, and the table's cosines are spread over the bigger box.">
                 <label for="outside">Stops outside</label>
@@ -5372,6 +5372,66 @@ const boxScale = () => {
 // U(r) = r² log(r), from the square of r, and 0 at 0, its limit.
 const radialBasis = squaredDistance => squaredDistance > 0 ? 0.5 * squaredDistance * Math.log(squaredDistance) : 0;
 
+// The spline in tension's U: what a stop does to a sheet that's a stretched skin as well, ∆²u − τ²∆u = 0, in the
+// whole plane. With x the tension times the distance it's K0(x) + ln(x / 2) + γ, K0 the modified Bessel function:
+// 0 at the stop, (x / 2)² (1 − γ − ln(x / 2)) near it, which is the thin plate spline's r² log r, and ln(x / 2) + γ
+// far away, the harmonic model's. From K0's series up to 2, and past that its asymptotic form (Abramowitz and
+// Stegun, 9.8.6).
+const EULER_GAMMA = 0.5772156649015329;
+function tenseBasis(x) {
+    if (x <= 0)
+        return 0;
+    if (x <= 2) {
+        const t = x * x / 4, l = Math.log(x / 2) + EULER_GAMMA;
+        let term = 1, harmonic = 0, sum = 0;
+        for (let k = 1; k <= 12; ++k) {
+            term *= t / (k * k);
+            harmonic += 1 / k;
+            sum += term * (harmonic - l);
+        }
+        return sum;
+    }
+    const u = 2 / x;
+    return Math.exp(-x) / Math.sqrt(x) * (1.25331414 + u * (-0.07832358 + u * (0.02189568 + u * (-0.01062446 + u * (0.00587872 + u * (-0.0025154 + u * 0.00053208))))))
+        + Math.log(x / 2) + EULER_GAMMA;
+}
+
+// A spline's U, from the square of the distance: the thin plate spline's, or with tension, in the spline's own
+// units, the spline in tension's.
+const splineBasis = (squaredDistance, tension) => tension ? tenseBasis(tension * Math.sqrt(squaredDistance)) : radialBasis(squaredDistance);
+
+// The same in a shader.
+const SPLINE_BASIS_SHADER = `
+fn tenseBasis(x: f32) -> f32 {
+    if (x <= 2.0) {
+        let t = 0.25 * x * x;
+        let l = log(0.5 * x) + 0.5772156649;
+        var term = 1.0;
+        var harmonic = 0.0;
+        var sum = 0.0;
+        for (var k = 1.0; k <= 10.0; k += 1.0) {
+            term *= t / (k * k);
+            harmonic += 1.0 / k;
+            sum += term * (harmonic - l);
+        }
+        return sum;
+    }
+    let u = 2.0 / x;
+    return exp(-x) / sqrt(x) * (1.25331414 + u * (-0.07832358 + u * (0.02189568 + u * (-0.01062446 + u * (0.00587872 + u * (-0.0025154 + u * 0.00053208))))))
+        + log(0.5 * x) + 0.5772156649;
+}
+
+fn splineBasis(squaredDistance: f32, tension: f32) -> f32 {
+    if (squaredDistance <= 0.0) {
+        return 0.0;
+    }
+    if (tension > 0.0) {
+        return tenseBasis(tension * sqrt(squaredDistance));
+    }
+    return 0.5 * squaredDistance * log(squaredDistance);
+}
+`;
+
 // Solves `matrix * x = values` for each of the 4 columns of values, by Gaussian elimination with partial pivoting.
 // Returns null if the matrix is singular.
 function solveLinear(matrix, values, size) {
@@ -5421,32 +5481,42 @@ function fitSpline(colors) {
     const [sx, sy] = boxScale();
     // Where stops share a position, the last one is used.
     const points = [];
-    state.stops.forEach((stop, i) => {
-        const position = [stop.p[0] * sx, stop.p[1] * sy];
+    const add = (position, i, ring) => {
         const existing = points.findIndex(point => point.position[0] === position[0] && point.position[1] === position[1]);
         if (existing >= 0)
             points.splice(existing, 1);
-        points.push({ position, color: colors[i], stop: i });
+        points.push({ position, color: colors[i], stop: i, ring });
+    };
+    // With discs, after each stop's own place, those of its ring, as the series has them.
+    state.stops.forEach((stop, i) => {
+        add([stop.p[0] * sx, stop.p[1] * sy], i, false);
+        for (const position of ringPlaces(i))
+            add(position, i, true);
     });
     if (!points.length)
-        return { boxScale: [sx, sy], origin: [0, 0], scale: 1, polynomial: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], centers: [], stops: [], line: null };
+        return { boxScale: [sx, sy], origin: [0, 0], scale: 1, tension: 0, polynomial: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], centers: [], stops: [], rings: [], line: null };
 
+    // The stops' own places decide the center and the scale, so a ring doesn't move them.
+    const own = points.filter(point => !point.ring);
     const origin = [0, 0];
-    for (const point of points) {
-        origin[0] += point.position[0] / points.length;
-        origin[1] += point.position[1] / points.length;
+    for (const point of own) {
+        origin[0] += point.position[0] / own.length;
+        origin[1] += point.position[1] / own.length;
     }
     let farthest = 0;
-    for (const point of points)
+    for (const point of own)
         farthest = Math.max(farthest, Math.hypot(point.position[0] - origin[0], point.position[1] - origin[1]));
     const scale = farthest > 0 ? farthest : 1;
     for (const point of points)
         point.position = [(point.position[0] - origin[0]) / scale, (point.position[1] - origin[1]) / scale];
+    // The tension is in the box's shorter side; here it's in the spline's own units.
+    const tension = state.tension * scale;
 
     // The linear part: a for one stop, a + b t along the line for stops all on a line, so the spline is the same
-    // either side of it, and a + b x + c y otherwise.
+    // either side of it, and a + b x + c y otherwise. In tension it's a alone: a skin has no slope to carry far from
+    // what holds it, so the weights only have to add up to 0.
     const terms = [[1, 0, 0]];
-    if (points.length > 1) {
+    if (points.length > 1 && !tension) {
         let xx = 0, xy = 0, yy = 0;
         for (const { position: [x, y] } of points) {
             xx += x * x;
@@ -5481,7 +5551,7 @@ function fitSpline(colors) {
     for (let i = 0; i < count; ++i) {
         for (let j = 0; j < count; ++j) {
             const dx = points[i].position[0] - points[j].position[0], dy = points[i].position[1] - points[j].position[1];
-            matrix[i * size + j] = radialBasis(dx * dx + dy * dy);
+            matrix[i * size + j] = splineBasis(dx * dx + dy * dy, tension);
         }
         for (let k = 0; k < terms.length; ++k) {
             matrix[i * size + count + k] = term(k, points[i].position);
@@ -5492,7 +5562,7 @@ function fitSpline(colors) {
     const solution = solveLinear(matrix, values, size);
     // Distinct positions make the system solvable, so this is only reached through rounding: the first color.
     if (!solution)
-        return { boxScale: [sx, sy], origin, scale, polynomial: [...points[0].color, 0, 0, 0, 0, 0, 0, 0, 0], centers: [], stops: [], line: null };
+        return { boxScale: [sx, sy], origin, scale, tension, polynomial: [...points[0].color, 0, 0, 0, 0, 0, 0, 0, 0], centers: [], stops: [], rings: [], line: null };
 
     // The coefficients of 1, x and y, four components each.
     const polynomial = Array(12).fill(0);
@@ -5505,8 +5575,8 @@ function fitSpline(colors) {
     // Each center is its position and its weights; `stops` has the stop each is for, and `line` the direction of the
     // line the stops are all on, if they are.
     return {
-        boxScale: [sx, sy], origin, scale, polynomial, centers: points.map((point, i) => [...point.position, ...solution[i]]),
-        stops: points.map(point => point.stop), line: terms.length === 2 ? terms[1].slice(1) : null,
+        boxScale: [sx, sy], origin, scale, tension, polynomial, centers: points.map((point, i) => [...point.position, ...solution[i]]),
+        stops: points.map(point => point.stop), rings: points.map(point => point.ring), line: terms.length === 2 ? terms[1].slice(1) : null,
     };
 }
 
@@ -5514,7 +5584,7 @@ function fitSpline(colors) {
 // change to the stops, the box or the space.
 let fittedSpline = null;
 function currentSpline() {
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space]);
+    const key = JSON.stringify([state.stops, state.width, state.height, state.space, state.tension, state.seriesStops]);
     if (fittedSpline?.key !== key)
         fittedSpline = { key, spline: fitSpline(stopColors()) };
     return fittedSpline.spline;
@@ -5525,16 +5595,19 @@ function currentSpline() {
 function viewSpline(spline) {
     if (state.view !== "plane" && state.view !== "term")
         return spline;
-    const center = state.view === "term" ? spline.stops.indexOf(selection) : -1;
-    return { ...spline, centers: center < 0 ? [] : [spline.centers[center]], stops: center < 0 ? [] : [selection] };
+    const own = spline.centers.filter((_, i) => state.view === "term" && spline.stops[i] === selection);
+    return { ...spline, centers: own, stops: own.map(() => selection), rings: own.map((_, i) => i > 0) };
 }
 
-// U(r) around the selected stop alone, as a gray the influence's colors show: 0 at the stop and at r = 1.
+// U(r) around the selected stop alone, as a gray the influence's colors show: 0 at the stop and at r = 1. In
+// tension it's 0 at the stop and scaled to be 1 at r = 1.
 function basisSpline(spline) {
     const center = spline.stops.indexOf(selection);
+    const height = spline.tension ? 1 / tenseBasis(spline.tension) : 1;
     return {
         ...spline, polynomial: [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
-        centers: center < 0 ? [] : [[...spline.centers[center].slice(0, 2), 1, 1, 1, 0]], stops: center < 0 ? [] : [selection],
+        centers: center < 0 ? [] : [[...spline.centers[center].slice(0, 2), height, height, height, 0]], stops: center < 0 ? [] : [selection],
+        rings: center < 0 ? [] : [false],
     };
 }
 
@@ -5544,7 +5617,7 @@ function splineColor(spline, p) {
     const x = (p[0] * sx - spline.origin[0]) / spline.scale, y = (p[1] * sy - spline.origin[1]) / spline.scale;
     const color = [0, 1, 2, 3].map(k => spline.polynomial[k] + spline.polynomial[4 + k] * x + spline.polynomial[8 + k] * y);
     for (const [cx, cy, ...weight] of spline.centers) {
-        const basis = radialBasis((x - cx) ** 2 + (y - cy) ** 2);
+        const basis = splineBasis((x - cx) ** 2 + (y - cy) ** 2, spline.tension);
         for (let k = 0; k < 4; ++k)
             color[k] += weight[k] * basis;
     }
@@ -5636,6 +5709,7 @@ struct Spline {
     origin: vec2f,
     scale: f32,
     count: u32,
+    tension: f32,
     polynomial: array<vec4f, 3>,
 }
 struct Center {
@@ -5646,6 +5720,7 @@ struct Center {
 @group(0) @binding(1) var<storage, read> centers: array<Center>;
 @group(0) @binding(2) var splineOut: texture_storage_2d<rgba32float, write>;
 ${limitShader(3)}
+${SPLINE_BASIS_SHADER}
 @compute @workgroup_size(8, 8)
 fn splineEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(splineOut);
@@ -5657,10 +5732,7 @@ fn splineEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
     var color = spline.polynomial[0] + spline.polynomial[1] * p.x + spline.polynomial[2] * p.y;
     for (var i = 0u; i < spline.count; i++) {
         let offset = p - centers[i].position;
-        let squaredDistance = dot(offset, offset);
-        if (squaredDistance > 0.0) {
-            color += centers[i].weight * (0.5 * squaredDistance * log(squaredDistance));
-        }
+        color += centers[i].weight * splineBasis(dot(offset, offset), spline.tension);
     }
     textureStore(splineOut, vec2<i32>(id.xy), limited(color));
 }
@@ -5675,6 +5747,7 @@ struct SplinePixel {
     origin: vec2f,
     scale: f32,
     count: u32,
+    tension: f32,
     polynomial: array<vec4f, 3>,
 }
 struct SplinePixelCenter {
@@ -5684,16 +5757,14 @@ struct SplinePixelCenter {
 @group(0) @binding(30) var<uniform> splinePixel: SplinePixel;
 @group(0) @binding(31) var<storage, read> splinePixelCenters: array<SplinePixelCenter>;
 ${limitShader(32)}
+${SPLINE_BASIS_SHADER}
 @fragment
 fn splinePixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
     let p = (input.uv * splinePixel.boxScale - splinePixel.origin) / splinePixel.scale;
     var value = splinePixel.polynomial[0] + splinePixel.polynomial[1] * p.x + splinePixel.polynomial[2] * p.y;
     for (var i = 0u; i < splinePixel.count; i++) {
         let offset = p - splinePixelCenters[i].position;
-        let squaredDistance = dot(offset, offset);
-        if (squaredDistance > 0.0) {
-            value += splinePixelCenters[i].weight * (0.5 * squaredDistance * log(squaredDistance));
-        }
+        value += splinePixelCenters[i].weight * splineBasis(dot(offset, offset), splinePixel.tension);
     }
     let color = toSRGB(limited(value), display.space);
     let encoded = saturate(color.rgb + (ditherNoise(input.position.xy) - 0.5) / 255.0);
@@ -5739,6 +5810,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
         const uniforms = new ArrayBuffer(80);
         new Float32Array(uniforms, 0, 5).set([...boxScale, ...origin, scale]);
         new Uint32Array(uniforms, 20, 1)[0] = centers.length;
+        new Float32Array(uniforms, 24, 1)[0] = gradient.spline.tension ?? 0;
         new Float32Array(uniforms, 32, 12).set(polynomial);
         device.queue.writeBuffer(this.pixelUniforms, 0, uniforms);
         const pass = encoder.beginRenderPass({
@@ -5771,6 +5843,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
             const uniforms = new ArrayBuffer(96);
             new Float32Array(uniforms, 0, 9).set([...(gradient.window ?? [0, 0, 1, 1]), ...boxScale, ...origin, scale]);
             new Uint32Array(uniforms, 36, 1)[0] = centers.length;
+            new Float32Array(uniforms, 40, 1)[0] = gradient.spline.tension ?? 0;
             new Float32Array(uniforms, 48, 12).set(polynomial);
             device.queue.writeBuffer(this.splineUniforms, 0, uniforms);
             // A center is its position, then its weights from a multiple of 16 bytes.
@@ -5914,6 +5987,27 @@ const seriesRadius = stop => state.seriesStops === "disc" ? STOP_RADIUS + (FULL_
 const ringCount = radius => clamp(Math.round(2 * Math.PI * radius / 0.015), 8, 48);
 const SECOND_RING = 0.03;
 
+// The places of a stop's ring, in units of the box's shorter side from the box's corner: none unless stops hold discs.
+function ringPlaces(i) {
+    const [sx, sy] = boxScale();
+    const stop = state.stops[i];
+    const center = [stop.p[0] * sx, stop.p[1] * sy];
+    const radius = seriesRadius(stop);
+    const count = radius ? ringCount(radius) : 0;
+    const rings = radius >= SECOND_RING ? [[radius, 0], [radius * (1 - 2 * Math.PI / count), 0.5]] : [[radius, 0]];
+    const places = [];
+    for (const [reach, turn] of rings) {
+        for (let k = 0; k < count; ++k) {
+            const angle = 2 * Math.PI * (k + turn) / count;
+            const raw = [center[0] + reach * Math.cos(angle), center[1] + reach * Math.sin(angle)];
+            const nearer = state.stops.some((other, j) => j !== i && Math.hypot(raw[0] - other.p[0] * sx, raw[1] - other.p[1] * sy) < reach + SECOND_RING);
+            if (!nearer)
+                places.push(raw);
+        }
+    }
+    return places;
+}
+
 // Where each stop is in the series' box, folded into it, and whether that moved it; and with discs, after each stop's
 // own place, those of its ring. Where stops share a place, the last one is used.
 function seriesPlaces() {
@@ -5928,21 +6022,9 @@ function seriesPlaces() {
         places.push({ position, stop, ring, moved: Math.hypot(position[0] - raw[0], position[1] - raw[1]) > 1e-9 });
     };
     state.stops.forEach((stop, i) => {
-        const center = [stop.p[0] * sx + origin[0], stop.p[1] * sy + origin[1]];
-        add(center, i, false);
-        const radius = seriesRadius(stop);
-        const count = radius ? ringCount(radius) : 0;
-        const rings = radius >= SECOND_RING ? [[radius, 0], [radius * (1 - 2 * Math.PI / count), 0.5]] : [[radius, 0]];
-        for (const [reach, turn] of rings) {
-            for (let k = 0; k < count; ++k) {
-                const angle = 2 * Math.PI * (k + turn) / count;
-                const raw = [center[0] + reach * Math.cos(angle), center[1] + reach * Math.sin(angle)];
-                const nearer = state.stops.some((other, j) => j !== i
-                    && Math.hypot(raw[0] - other.p[0] * sx - origin[0], raw[1] - other.p[1] * sy - origin[1]) < reach + SECOND_RING);
-                if (!nearer)
-                    add(raw, i, true);
-            }
-        }
+        add([stop.p[0] * sx + origin[0], stop.p[1] * sy + origin[1]], i, false);
+        for (const [x, y] of ringPlaces(i))
+            add([x + origin[0], y + origin[1]], i, true);
     });
     return { size, origin, places };
 }
@@ -7801,7 +7883,7 @@ for (const view of views) {
 
 const MODEL_ABOUT = {
     spline: {
-        note: "A stiff sheet laid over thin pegs on an endless plane. It passes exactly through every stop, bends as little as it can between them, and beyond them keeps going in a straight line. It's a formula of the stops, worked out here at every pixel, as WebKit draws it, or at each texel of the grid the other models solve on.",
+        note: "A stiff sheet laid over thin pegs on an endless plane. It passes exactly through every stop, bends as little as it can between them, and beyond them keeps going in a straight line. It's a formula of the stops, worked out here at every pixel, as WebKit draws it, or at each texel of the grid the other models solve on. Tension, in Settings, makes it the spline in tension (∆²u − τ²∆u = 0, in the whole plane): U becomes K0(τr) + ln(τr/2) + γ, the linear part a constant, and far from the stops the sheet is a skin with no slope to carry on, so it goes far less past the stops' colors and is the same in any box.",
         pros: ["Exact, so every engine can match", "The smoothest possible blend", "Nothing to tune: no grid, no stop size, no edges", "Cheap to draw, and what freeform-gradient() draws in WebKit", "Stops can go anywhere, even outside the box"],
         cons: ["Overshoots, often far", "Runs away in straight lines past the stops", "Every stop affects the whole box", "Needs special cases for one stop, stops on a line, and stops in the same place", "Cost grows with the number of stops", "No room for a spread, or for lines"],
         source: "Duchon's <a href=\"https://doi.org/10.1007/BFb0086566\" target=\"_blank\" rel=\"noopener\">thin-plate splines</a> (1977), brought to graphics by Bookstein in <a href=\"https://doi.org/10.1109/34.24792\" target=\"_blank\" rel=\"noopener\">“Principal Warps”</a> (1989). It's a closed-form formula over the whole plane.",
@@ -7909,7 +7991,7 @@ function drawSplineParts(view, ctx, size) {
     const radius = spline.scale * shorter;
     if (view.model === "spline" && state.normalization && spline.centers.length) {
         const middle = toPixels([0, 0]);
-        for (const center of spline.centers) {
+        for (const center of spline.centers.filter((_, i) => !spline.rings[i])) {
             strokeTwice(ctx, () => {
                 ctx.moveTo(...middle);
                 ctx.lineTo(...toPixels(center));
@@ -7938,7 +8020,7 @@ function drawSplineParts(view, ctx, size) {
     if (view.model === "spline" && center && (state.view === "term" || state.view === "basis")) {
         const at = toPixels(center);
         strokeTwice(ctx, () => ctx.arc(...at, radius, 0, 2 * Math.PI), [3, 3]);
-        drawLabel(ctx, "r = 1, where U(r) = 0", at[0], at[1] + radius);
+        drawLabel(ctx, spline.tension ? "r = 1" : "r = 1, where U(r) = 0", at[0], at[1] + radius);
     }
     if (state.numbers && view.worst) {
         const [x, y] = [view.worst[0] * size[0], view.worst[1] * size[1]];
@@ -7979,6 +8061,24 @@ function drawRings(ctx, toPixels) {
         if (!series.rings[i])
             return;
         const at = toPixels([(x - series.origin[0]) / sx, (y - series.origin[1]) / sy]);
+        ctx.beginPath();
+        ctx.arc(...at, 1.5, 0, 2 * Math.PI);
+        ctx.fillStyle = "#fff";
+        ctx.fill();
+        ctx.lineWidth = 0.75;
+        ctx.strokeStyle = "#000";
+        ctx.stroke();
+    });
+}
+
+// The same for the spline.
+function drawSplineRings(ctx, toPixels) {
+    const spline = currentSpline();
+    const [sx, sy] = spline.boxScale;
+    spline.centers.forEach(([x, y], i) => {
+        if (!spline.rings[i])
+            return;
+        const at = toPixels([(x * spline.scale + spline.origin[0]) / sx, (y * spline.scale + spline.origin[1]) / sy]);
         ctx.beginPath();
         ctx.arc(...at, 1.5, 0, 2 * Math.PI);
         ctx.fillStyle = "#fff";
@@ -8074,7 +8174,8 @@ function drawMirrors(ctx, size) {
 }
 
 // Whether a box's model has a use for a stop's spread.
-const hasSpread = view => view.model === "biharmonic" || view.model === "harmonic" || (view.model === "series" && state.seriesStops === "disc");
+const takesDiscs = model => model === "series" || model === "spline";
+const hasSpread = view => view.model === "biharmonic" || view.model === "harmonic" || (takesDiscs(view.model) && state.seriesStops === "disc");
 
 // Each stop as a swatch of its color, and the selected stop's spread as a dashed circle.
 function drawOverlay(view) {
@@ -8101,12 +8202,14 @@ function drawOverlay(view) {
         drawReflections(ctx, toPixels);
         drawRings(ctx, toPixels);
     }
+    if (view.model === "spline")
+        drawSplineRings(ctx, toPixels);
 
     const selected = selection !== null ? state.stops[selection] : null;
     if (selected && hasSpread(view)) {
         const [sx, sy] = boxScale();
         const at = toPixels(selected.p);
-        const radius = view.model === "series" ? seriesRadius(selected) : spreadRadius(selected);
+        const radius = takesDiscs(view.model) ? seriesRadius(selected) : spreadRadius(selected);
         ctx.beginPath();
         ctx.ellipse(...at, radius / sx * size[0], radius / sy * size[1], 0, 0, 2 * Math.PI);
         ctx.setLineDash([5, 4]);
@@ -8162,7 +8265,7 @@ function hitTest(view, point) {
     if (selection !== null && state.stops[selection] && hasSpread(view)) {
         const stop = state.stops[selection];
         const [sx, sy] = boxScale();
-        const radius = view.model === "series" ? seriesRadius(stop) : spreadRadius(stop);
+        const radius = takesDiscs(view.model) ? seriesRadius(stop) : spreadRadius(stop);
         const offset = subtract(point, toPixels(stop.p));
         // How far out the point is, as a fraction of the circle's radius in that direction.
         const reach = Math.hypot(offset[0] / (radius / sx * size[0]), offset[1] / (radius / sy * size[1]));
@@ -8326,9 +8429,9 @@ function updateControls() {
     $("outside").value = state.outside;
     $("outsideRow").hidden = !state.models.includes("series");
     $("seriesStops").value = state.seriesStops;
-    $("seriesStopsRow").hidden = !state.models.includes("series");
+    $("seriesStopsRow").hidden = !state.models.some(takesDiscs);
     $("tension").value = String(state.tension);
-    $("tensionRow").hidden = !state.models.includes("series");
+    $("tensionRow").hidden = !state.models.some(takesDiscs);
     $("cutRow").hidden = state.view !== "partial";
     $("cut").max = String(state.cosines);
     $("cut").value = String(Math.min(state.cut, state.cosines));
@@ -8350,6 +8453,8 @@ function updateControls() {
             text += " The stops are on a line, so the linear part is a + b·t along that line: nothing says how it should tilt across it.";
         else if (spline.centers.length === 1)
             text += " With one stop, the linear part is a constant, a.";
+        if (spline.tension)
+            text += " In tension the linear part is a alone, and the tension is scaled with the stops.";
         $("normalizationNote").textContent = text;
     }
     updateStopList();
@@ -8988,7 +9093,7 @@ dropTarget.addEventListener("drop", event => {
 // With another model first, a made-up one, in which the series is biharmonic, with its tension if it has any, and
 // its spreads if its stops hold discs:
 //
-//   freeform-gradient( [ biharmonic [ tension <number> ]? | harmonic | average ] in <space> , <stop># )
+//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> ]? | harmonic | average ] in <space> , <stop># )
 //   <stop> = <color> <position> [ spread <percentage> ]?
 
 const number = v => String(Math.round(v * 100) / 100 || 0);
@@ -9026,12 +9131,12 @@ function stopText(stop, withSpread) {
 // The model is the one shown, or the first of several: the spline, unless it's hidden.
 function cssText() {
     const model = state.models[0];
-    if (model === "spline")
+    if (model === "spline" && !state.tension && state.seriesStops !== "disc")
         return splineCSS();
     // The series is the biharmonic model, and it and the average have nothing for a spread to do.
-    const grid = model === "biharmonic" || model === "harmonic" || (model === "series" && state.seriesStops === "disc");
+    const grid = model === "biharmonic" || model === "harmonic" || (takesDiscs(model) && state.seriesStops === "disc");
     // The series' tension is made up too: a number after the model.
-    const name = model === "series" ? "biharmonic" + (state.tension ? ` tension ${state.tension}` : "") : model;
+    const name = (model === "series" ? "biharmonic" : model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}` : "");
     return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid))].join(",\n    ")});`;
 }
 
@@ -9094,11 +9199,17 @@ function coefficientsText(spline) {
     const digits = value => Math.abs(value) >= 100 ? 1 : Math.abs(value) >= 10 ? 2 : 3;
     const row = (name, values) => [name, ...values.map(value => (value < 0 ? "−" : "") + Math.abs(value).toFixed(digits(value)))].join("\t");
     const center = spline.origin.map((v, axis) => `${(100 * v / spline.boxScale[axis]).toFixed(1)}%`).join(" ");
+    // A stop's weights are its own place's and its ring's together.
+    const byStop = new Map();
+    spline.stops.forEach((stop, i) => byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + spline.centers[i][2 + k])));
+    const ringed = (spline.rings ?? []).filter(ring => ring).length;
     return [
-        `The spline's coefficients, with the stops' center at ${center} and the farthest stop ${(100 * spline.scale).toFixed(1)}% of the shorter side from it:`,
+        (spline.tension ? `In tension, ${state.tension}: U is K0(x) + ln(x / 2) + γ with x the tension times the distance, the linear part is a alone, and further from a stop than ${(100 / state.tension).toPrecision(2)}% of the box's shorter side it's the harmonic model's skin. ` : "")
+            + (ringed ? `Each stop holds a disc: its point and a ring of points around it, ${spline.centers.length} places in all, and a stop's weights here are those of its places together. ` : "")
+            + `The spline's coefficients, with the stops' center at ${center} and the farthest stop ${(100 * spline.scale).toFixed(1)}% of the shorter side from it:`,
         ["", ...labels].join("\t"),
         ...["a", "b", "c"].map((name, i) => row(name, spline.polynomial.slice(i * 4, i * 4 + 4))),
-        ...spline.centers.map((center, i) => row(`w${spline.stops[i] + 1}`, center.slice(2))),
+        ...[...byStop].map(([stop, weight]) => row(`w${stop + 1}`, weight)),
     ].join("\n");
 }
 
@@ -9195,7 +9306,7 @@ EXTRA.numbers = (view, readout) => {
 // to a fit. The shares add up to 1.
 let fittedShares = null;
 function shareSplines() {
-    const key = JSON.stringify([state.stops.map(stop => stop.p), state.width, state.height]);
+    const key = JSON.stringify([state.stops.map(stop => [stop.p, stop.spread]), state.width, state.height, state.tension, state.seriesStops]);
     if (fittedShares?.key !== key) {
         const splines = [];
         for (let first = 0; first < state.stops.length; first += 4)

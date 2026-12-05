@@ -1,0 +1,106 @@
+// The thin plate spline in tension: in the whole plane, with K0(x) + ln(x / 2) + γ for r² log r and no slope far away.
+
+const SPLINE = MODELS.indexOf("spline");
+
+test("the spline in tension's U is the thin plate spline's near a stop and the harmonic model's far away", async t => {
+    // K0 itself, from its integral: ∫ exp(−x cosh s) ds over s from 0.
+    const k0 = x => {
+        let sum = 0;
+        for (let i = 0; i < 40000; ++i)
+            sum += Math.exp(-x * Math.cosh((i + 0.5) * 0.0005)) * 0.0005;
+        return sum;
+    };
+    for (const x of [0.05, 0.5, 1.9, 2, 2.1, 5, 20])
+        t.below(Math.abs(tenseBasis(x) - (k0(x) + Math.log(x / 2) + EULER_GAMMA)), 2e-7, `at ${x}, against K0's integral`);
+    t.equal(tenseBasis(0), 0, "0 at the stop");
+    const near = 0.01;
+    t.below(Math.abs(tenseBasis(near) / ((near / 2) ** 2 * (1 - EULER_GAMMA - Math.log(near / 2))) - 1), 1e-3, "near it, (x/2)² (1 − γ − ln(x/2))");
+    t.below(Math.abs(tenseBasis(30) - Math.log(15) - EULER_GAMMA), 1e-12, "far away, ln(x/2) + γ");
+});
+
+test("in tension the spline has each stop's color, its box is the formula, and it goes less far past the stops", async t => {
+    set("space", "srgb");
+    set("numbers", true);
+    for (const name of ["Four stops", "Two stops close together", "Stops in one corner"]) {
+        await preset(name);
+        set("seriesStops", "point");
+        set("tension", 0);
+        const free = (await grab(SPLINE)).values.slice();
+        const colors = stopColors();
+        const past = values => {
+            let most = 0;
+            for (let i = 0; i < values.length; ++i) {
+                const k = i % 4, own = colors.map(color => color[k]);
+                if (k < 3)
+                    most = Math.max(most, Math.min(...own) - values[i], values[i] - Math.max(...own));
+            }
+            return most;
+        };
+        for (const [holds, tension, limit] of [["point", 8, 2e-4], ["disc", 8, 2e-3], ["disc", 12, 2e-3]]) {
+            set("seriesStops", holds);
+            set("tension", tension);
+            const spline = currentSpline();
+            t.below(Math.abs(spline.tension - tension * spline.scale), 1e-12, `${name}, ${holds}, ${tension}: the fit has the tension, in its own units`);
+            t.equal(spline.polynomial.slice(4).every(v => v === 0), true, `${name}, ${holds}, ${tension}: with no slope in its linear part`);
+            t.equal(spline.centers.length, (holds === "disc" ? 9 : 1) * state.stops.length, `${name}, ${holds}, ${tension}: its places`);
+            let miss = 0;
+            state.stops.forEach((stop, i) => splineColor(spline, stop.p).forEach((v, k) => miss = Math.max(miss, Math.abs(v - colors[i][k]))));
+            t.below(miss, 1e-8, `${name}, ${holds}, ${tension}: the worst miss at a stop`);
+            for (let k = 0; k < 4; ++k)
+                t.below(Math.abs(spline.centers.reduce((sum, center) => sum + center[2 + k], 0)), 1e-6 * spline.centers.reduce((sum, center) => sum + Math.abs(center[2 + k]), 1), `${name}, ${holds}, ${tension}: the weights' sum`);
+            const readout = await grab(SPLINE);
+            t.below(worstMiss(readout, (x, y) => splineColor(spline, [x, y])), limit, `${name}, ${holds}, ${tension}: the box against the formula`);
+            t.below(past(readout.values), 0.35 * past(free), `${name}, ${holds}, ${tension}: how far past the stops' components, against 0.35 of with none (${past(free).toFixed(3)})`);
+            await sleep(300);
+            t.ok(new RegExp(`In tension, ${tension}: U is K0`).test(views[SPLINE].numbers.textContent), `${name}, ${holds}, ${tension}: the numbers say so`);
+        }
+        set("tension", 12);
+        set("seriesStops", "disc");
+        t.below(past((await grab(SPLINE)).values), 0.01, `${name}: with discs and 12, how far past the stops' components`);
+    }
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});
+
+test("the spline in tension is the same in any box, and drawn at every pixel as from the grid", async t => {
+    set("space", "srgb");
+    await preset("Four stops");
+    set("tension", 8);
+    set("seriesStops", "disc");
+    const at = [[0.3, 0.4], [0.62, 0.7], [0.1, 0.9]];
+    const before = at.map(p => splineColor(currentSpline(), p));
+    // Twice as wide, the stops where they were.
+    state.width *= 2;
+    state.stops.forEach(stop => stop.p[0] /= 2);
+    changed();
+    const after = at.map(p => splineColor(currentSpline(), [p[0] / 2, p[1]]));
+    t.below(Math.max(...before.flatMap((color, i) => color.map((v, k) => Math.abs(v - after[i][k])))), 1e-9, "the colors where they were, in a box twice as wide");
+    set("splineDrawing", "pixel");
+    await sleep(600);
+    const pixel = await drawnPixels(views[SPLINE].renderer);
+    set("splineDrawing", "grid");
+    await sleep(600);
+    const grid = await drawnPixels(views[SPLINE].renderer);
+    let apart = 0;
+    for (let i = 0; i < pixel.length; ++i)
+        apart += Math.abs(pixel[i] - grid[i]) > 4;
+    t.above(Math.max(...pixel.subarray(0, 4000)), 100, "something is drawn");
+    t.below(apart / (pixel.length / 4), 1e-4, "the share of pixels more than 4 8-bit steps apart");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});
+
+test("the spline's CSS is WebKit's with no tension and points, and made up with them", async t => {
+    await preset("Four stops");
+    state.models = ["spline"];
+    changed();
+    t.ok(!/tension|spline/.test(cssText()), "with neither, what WebKit takes");
+    set("tension", 8);
+    t.ok(/freeform-gradient\(spline tension 8 in /.test(cssText()), "with tension, the model and the tension");
+    t.ok(shown("tensionRow") && shown("seriesStopsRow"), "and the settings show for the spline alone");
+    selection = 0;
+    set("view", "basis");
+    await sleep(400);
+    const basis = views[SPLINE].influence.gradient.spline;
+    const center = basis.centers[0];
+    t.below(Math.abs(splineColor(basis, [(center[0] * basis.scale + basis.origin[0] + basis.scale) / basis.boxScale[0], (center[1] * basis.scale + basis.origin[1]) / basis.boxScale[1]])[0] - 1), 1e-9, "U in tension is drawn 1 at r = 1");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});

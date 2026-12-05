@@ -63,17 +63,29 @@ function measure(p,tau,disc){
   for(const c of vals)for(let k=0;k<3;++k)sum+=(c[k]-mean[k])**2;
   return {past,spread:Math.sqrt(sum/vals.length)};
 }
-const TAUS=[0,2,3,4,6,8,12,16,24,32,48];
-print("preset | stops | nearest apart: mean, least | least tension for under 0.01, points; discs | times mean nearest, discs | spread kept, discs");
+const TAUS=[0,2,3,4,6,8,12,16,24,32,48,64,96];
+// The least tension that keeps a preset within 0.01, and how much of the colors' spread it keeps.
+function least(p,disc){const base=measure(p,0,disc);
+  for(const tau of TAUS){const r=measure(p,tau,disc);if(r.past<0.01)return {tau,kept:Math.round(100*r.spread/base.spread)+"%"};}
+  return {tau:NaN,kept:""};}
+// How far the stops reach: the longer side of the box around them, in the gradient box's shorter side.
+function reach(p){const sh=Math.min(p.w,p.h),xs=p.stops.map(s=>s[0]*p.w/sh),ys=p.stops.map(s=>s[1]*p.h/sh);
+  return Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));}
+print("preset | stops | nearest apart: mean, least | reach | least tension for under 0.01, points; discs | times mean nearest, discs | times reach, discs | spread kept, discs");
 for(const p of PRESETS){const sh=Math.min(p.w,p.h);
   const d=p.stops.map((a,i)=>Math.min(...p.stops.filter((_,j)=>j!==i).map(b=>Math.hypot((a[0]-b[0])*p.w/sh,(a[1]-b[1])*p.h/sh))));
   const dm=d.reduce((x,y)=>x+y)/d.length,dl=Math.min(...d);
-  const out=[];let kept="";
-  for(const disc of [false,true]){const base=measure(p,0,disc);let found="over 48";
-    for(const tau of TAUS){const r=measure(p,tau,disc);if(r.past<0.01){found=tau;if(disc)kept=Math.round(100*r.spread/base.spread)+"%";break;}}
-    out.push(found);}
-  print([p.name,p.stops.length,dm.toFixed(2)+", "+dl.toFixed(2),out[0]+"; "+out[1],typeof out[1]==="number"?(out[1]*dm).toFixed(1):"",kept].join(" | "));}
-
+  const points=least(p,false),discs=least(p,true),r=reach(p);
+  print([p.name,p.stops.length,dm.toFixed(2)+", "+dl.toFixed(2),r.toFixed(2),points.tau+"; "+discs.tau,(discs.tau*dm).toFixed(1),(discs.tau*r).toFixed(1),discs.kept].join(" | "));}
+// The same stops drawn in toward a corner of the box, or toward its middle, to a share of where they were.
+print("");
+print("preset | toward | share | reach | least tension, discs | times reach | spread kept");
+for(const name of ["Six stops","Four stops","Scattered sunset"]){const p=PRESETS.find(q=>q.name===name);
+  for(const [toward,at] of [["corner",[0.04,0.04]],["middle",[0.5,0.5]]])for(const share of [1,0.75,0.5,0.35,0.25]){
+    if(share===1&&toward==="middle")continue;
+    const q={...p,stops:p.stops.map(([x,y,c])=>[at[0]+(x-at[0])*share,at[1]+(y-at[1])*share,c])};
+    const found=least(q,true),r=reach(q);
+    print([name,share===1?"as it is":toward,share,r.toFixed(2),found.tau,(found.tau*r).toFixed(1),found.kept].join(" | "));}}
 """
 
 with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as script:

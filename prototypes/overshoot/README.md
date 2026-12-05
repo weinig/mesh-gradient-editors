@@ -179,7 +179,8 @@ from mixing in srgb and isn't overshoot:
 | Missing components | 0.082, 67% | 0.082, 66% | 0.082, 64% | 0.077, 58% | 0.072, 21% | 0.072, 1% | 0.072, 0% | 0.072, 0% | 0.071, 0% |
 | Finch et al., Figure 8: two points make a ramp | 0.133, 3% | 0.128, 3% | 0.116, 2% | 0.081, 1% | 0.019, 0% | 0.002, 0% | 0, 0% | 0, 0% | 0, 0% |
 
-- **It does bring the overshoot down to nothing,** steadily, and at 32 it's under what shows in every preset but "Opacity".
+- **It does bring the overshoot down to nothing,** steadily, and at 32 it's under what shows in every preset but
+  "Opacity".
 - **But not early.** Up to 4 little changes: in oklab "Four stops" goes from 0.064 to 0.047, and "Scattered sunset"
   gets slightly worse. At 8 more than half the presets are still over 0.02, and at 16 three are. That's a length
   of a sixteenth of the box's shorter side, less than the stops are apart.
@@ -229,9 +230,10 @@ colors are from their average as a share of the harmonic grid's.
   stop, it overshoots by less than shows, and it's between the biharmonic and the harmonic in how far a stop's
   color carries.
 - **What's left.** "Spread" stays at 0.09 until the tension is high: its two discs overlap, and where each is cut
-  off its rim isn't held level. Past 16 a little overshoot comes back, mostly 0.002 to 0.004, from the ring being points
-  and the table being cut off at 64 cosines. And the ring is a stand-in: nine places a stop, each pair of which is
-  a sum of its own. It's still quick: for 24 stops, 216 places and 23,436 sums, 0.16 seconds in JavaScriptCore.
+  off its rim isn't held level. Past 16 a little overshoot comes back, mostly 0.002 to 0.004, from the ring being
+  points and the table being cut off at 64 cosines. And the ring is a stand-in: nine places a stop, each pair of
+  which is a sum of its own. It's still quick: for 24 stops, 216 places and 23,436 sums, 0.16 seconds in
+  JavaScriptCore.
 - **It looks as the numbers say.** In the editor, "Six stops" with discs and a tension of 8 is the untensioned
   gradient a little calmer; at 16 each stop is a soft blob and the ground between is muted, but well short of the
   harmonic grid's gray. "Two stops close together" goes from a box split in black and white to a dark and a light
@@ -240,38 +242,60 @@ colors are from their average as a share of the harmonic grid's.
 ## Which tension
 
 `least_tension.py` asks whether the tension a gradient needs follows from its stops, which would leave nothing to
-choose. For each preset with opaque sRGB stops it finds the least tension, of 0, 2, 3, 4, 6, 8, 12, 16, 24, 32 and
-48, at which the series stays within 0.01 of the stops' components in srgb, with points and with discs of 1%. It
-runs the editor's own sums in JavaScriptCore's shell, with no browser.
+choose. For each preset with opaque sRGB stops it finds the least tension, of 0, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48,
+64 and 96, at which the series stays within 0.01 of the stops' components in srgb, with points and with discs of
+1%. It runs the editor's own sums in JavaScriptCore's shell, with no browser.
 
     python3 prototypes/overshoot/least_tension.py
 
-Distances are in the box's shorter side. "Colors kept" is how far the box's colors are from their average at that
-tension, against no tension.
+Distances are in the box's shorter side. "Reach" is the longer side of the box around the stops. "Colors kept" is
+how far the box's colors are from their average at that tension with discs, against no tension. The three columns
+after the tensions are for discs.
 
-| Preset | Stops | Nearest stop: mean, least | Least tension: points, discs | Times the mean nearest, discs | Colors kept, discs |
-|---|---|---|---|---|---|
-| Four stops | 4 | 0.53, 0.53 | 16, 12 | 6.4 | 81% |
-| Three stops | 3 | 0.69, 0.67 | 12, 12 | 8.2 | 79% |
-| Six stops | 6 | 0.55, 0.50 | 16, 12 | 6.6 | 89% |
-| Scattered sunset | 6 | 0.47, 0.42 | 32, 12 | 5.6 | 83% |
-| Two stops close together | 4 | 0.39, 0.15 | 24, 8 | 3.1 | 48% |
-| Stops on a line | 4 | 0.40, 0.40 | 16, 12 | 4.8 | 78% |
-| Stops in one corner | 4 | 0.28, 0.28 | 24, 24 | 6.7 | 56% |
-| Spread | 4 | 0.42, 0.42 | 12, 8 | 3.4 | 81% |
-| Stops just outside the box | 5 | 0.63, 0.59 | 16, 12 | 7.5 | 84% |
-| Thin box | 4 | 1.77, 1.71 | 8, 6 | 10.6 | 86% |
-| Finch et al., Figure 8: two points make a ramp | 2 | 0.50, 0.50 | 12, 8 | 4.0 | 78% |
+| Preset | Stops | Nearest stop: mean, least | Reach | Least tension: points, discs | Times the mean nearest | Times the reach | Colors kept |
+|---|---|---|---|---|---|---|---|
+| Four stops | 4 | 0.53, 0.53 | 0.90 | 16, 12 | 6.4 | 10.8 | 81% |
+| Three stops | 3 | 0.69, 0.67 | 0.90 | 12, 12 | 8.2 | 10.8 | 79% |
+| Six stops | 6 | 0.55, 0.50 | 1.17 | 16, 12 | 6.6 | 14.0 | 89% |
+| Scattered sunset | 6 | 0.47, 0.42 | 1.28 | 32, 12 | 5.6 | 15.3 | 83% |
+| Two stops close together | 4 | 0.39, 0.15 | 1.20 | 24, 8 | 3.1 | 9.6 | 48% |
+| Stops on a line | 4 | 0.40, 0.40 | 1.13 | 16, 12 | 4.8 | 13.5 | 78% |
+| Stops in one corner | 4 | 0.28, 0.28 | 0.33 | 24, 24 | 6.7 | 7.9 | 56% |
+| Spread | 4 | 0.42, 0.42 | 0.75 | 12, 8 | 3.4 | 6.0 | 81% |
+| Stops just outside the box | 5 | 0.63, 0.59 | 1.65 | 16, 12 | 7.5 | 19.8 | 84% |
+| Thin box | 4 | 1.77, 1.71 | 5.20 | 8, 6 | 10.6 | 31.2 | 86% |
+| Finch et al., Figure 8: two points make a ramp | 2 | 0.50, 0.50 | 0.50 | 12, 8 | 4.0 | 4.0 | 78% |
+
+The same with the stops of three presets drawn in toward the box's top left corner, or toward its middle, to a
+share of where they were, with discs: the least tension, and the colors kept.
+
+| Preset | Drawn toward | As it is | To 75% | 50% | 35% | 25% |
+|---|---|---|---|---|---|---|
+| Six stops | a corner | 12, 89% | 16, 73% | 24, 51% | 24, 39% | 32, 29% |
+| Six stops | the middle | 12, 89% | 12, 81% | 12, 64% | 12, 52% | 16, 38% |
+| Four stops | a corner | 12, 81% | 12, 73% | 16, 56% | 24, 41% | 24, 34% |
+| Four stops | the middle | 12, 81% | 12, 74% | 12, 62% | 12, 52% | 16, 38% |
+| Scattered sunset | a corner | 12, 83% | 16, 70% | 24, 37% | 24, 24% | 32, 17% |
+| Scattered sunset | the middle | 12, 83% | 12, 83% | 12, 67% | 12, 52% | 12, 42% |
 
 - **With discs it's 12 for most:** six of the eleven, with 6 or 8 for four and 24 for "Stops in one corner".
   With points it's 8 to 32, and less even.
-- **It doesn't follow the stops' spacing.** Were the tension one over some share of the distance between stops,
-  the fifth column would be level; it runs from 3 to 11. "Stops in one corner" needs the most and its stops are
-  the nearest together, but "Two stops close together" needs less than most.
-- **It may follow the empty part of the box.** The preset that needs most has its stops to one side, and what
-  overshoots there is the sheet carrying their slope across the rest. That's one preset, and a guess.
-- **So a tension fixed in the box's shorter side, about 12, is a fair default,** and keeps about four fifths of
-  the colors in all but the two presets with stops close together. A spec could fix it, or take it as a number with that default. The editor's Tension has 12 and 24.
+- **It doesn't follow the stops' spacing or their reach.** Were the tension one over some share of either, its
+  column would be level: times the mean distance between stops it runs from 3 to 11, and times the reach from 4
+  to 31.
+- **Drawn toward the middle, it stays 12.** Down to a third of the size, and 16 only at a quarter in two of the
+  three. So a tension fixed in the box's shorter side holds for stops of any spacing, as long as they're about
+  the box's middle.
+- **Drawn into a corner, it rises, to 24 or 32 at a quarter.** What overshoots there is the sheet carrying the stops'
+  slope across the empty rest of the box, and the further that is the more tension it takes. So what the tension
+  follows is how far the box runs on past the stops.
+- **And the colors go.** With the stops in a quarter of the box, in a corner, the tension that stops the overshoot
+  keeps a sixth to a third of the colors: most of the box is then the stops' average. That's what a bounded
+  gradient has to do there, since the alternative is carrying the slope on.
+- **So about 12, fixed in the box's shorter side, is a fair default,** and keeps about four fifths of the colors
+  where the stops fill the box. A spec could fix it, or take it as a number with that default; a tension worked
+  out from where the stops are would have to measure the empty part, and nothing here says how. The editor's
+  Tension has 12 and 24.
 
 ## What it doesn't cover
 

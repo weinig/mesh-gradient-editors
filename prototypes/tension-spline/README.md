@@ -1,0 +1,113 @@
+# The spline in tension, in the whole plane
+
+`../overshoot` found that the biharmonic series in a box, with tension and stops that hold discs, all but stops
+overshooting. This asks whether the box is needed. The thin plate spline is the biharmonic model in the whole
+plane, and what WebKit's `freeform-gradient()` draws; the same sheet as a stretched skin as well, ∆²u − τ²∆u = 0,
+has a formula there too. It's the spline in tension (Schweikert 1966; in two dimensions Franke 1985, and Mitášová
+and Mitáš 1993):
+
+    u(p) = a + Σ wᵢ U(τ |p − pᵢ|),   U(x) = K0(x) + ln(x / 2) + γ,   Σ wᵢ = 0
+
+K0 is the modified Bessel function. U is 0 at a stop, the thin plate spline's r² log r near it, and the harmonic
+model's ln r far away. The weights and the constant come from the same small solve as the thin plate spline's, with
+no linear part: a skin has no slope to carry far from what holds it. So it's the thin plate spline's code with
+another U.
+
+    python3 prototypes/tension-spline/plane.py                    no browser: it runs in JavaScriptCore's shell
+    python3 prototypes/tension-spline/plane.py --image out.png    needs Pillow, for a picture
+
+It takes the series' sums and the presets from the freeform editor's source, for the presets with opaque sRGB
+stops, in srgb's components. The tension is τ times the box's shorter side. The freeform editor has it too: its
+Tension and Stops hold settings are for the thin plate spline's box as well as the series'.
+
+## What it found
+
+In December 2026. How far past the stops' components each goes, the plane's then the box's, with stops that hold
+discs of 1%:
+
+| Preset | None | 4 | 8 | 12 | 16 | 24 |
+|---|---|---|---|---|---|---|
+| Four stops | 0.181, 0.082 | 0.015, 0.055 | 0, 0.013 | 0, 0 | 0, 0 | 0, 0 |
+| Three stops | 0.245, 0.066 | 0.009, 0.046 | 0, 0.011 | 0, 0 | 0, 0 | 0, 0 |
+| Six stops | 0.089, 0.048 | 0.011, 0.038 | 0, 0.024 | 0, 0.009 | 0, 0.001 | 0, 0.002 |
+| Scattered sunset | 0.051, 0.022 | 0.006, 0.021 | 0, 0.016 | 0, 0.009 | 0, 0.004 | 0.001, 0.001 |
+| Two stops close together | 0.610, 0.412 | 0.041, 0.060 | 0.002, 0.008 | 0, 0 | 0, 0 | 0, 0 |
+| Stops on a line | 0.128, 0.079 | 0.018, 0.058 | 0, 0.024 | 0, 0.002 | 0, 0.002 | 0, 0.003 |
+| Stops in one corner | 1.060, 0.371 | 0.064, 0.196 | 0.008, 0.063 | 0, 0.029 | 0, 0.015 | 0.001, 0.002 |
+| Spread | 0.246, 0.083 | 0.024, 0.054 | 0, 0.007 | 0, 0 | 0, 0 | 0, 0 |
+| Stops just outside the box | 0.191, 0.122 | 0.012, 0.084 | 0, 0.029 | 0, 0.002 | 0, 0.003 | 0, 0.004 |
+| Thin box | 0.305, 0.076 | 0, 0.024 | 0, 0.001 | 0, 0 | 0, 0 | 0, 0 |
+| Finch et al., Figure 8: two points make a ramp | 0.218, 0.065 | 0.002, 0.036 | 0, 0.001 | 0, 0 | 0, 0 | 0, 0 |
+
+With stops that hold points. The dash is two stops on a line, which the thin plate spline as written here has no
+special case for:
+
+| Preset | None | 4 | 8 | 12 | 16 | 24 |
+|---|---|---|---|---|---|---|
+| Four stops | 0.334, 0.155 | 0.060, 0.114 | 0.009, 0.048 | 0, 0.011 | 0, 0.002 | 0, 0 |
+| Three stops | 0.465, 0.155 | 0.042, 0.102 | 0.006, 0.037 | 0, 0.008 | 0, 0.002 | 0, 0 |
+| Six stops | 0.192, 0.113 | 0.055, 0.088 | 0.008, 0.059 | 0.002, 0.032 | 0.001, 0.010 | 0, 0.002 |
+| Scattered sunset | 0.152, 0.063 | 0.034, 0.066 | 0.005, 0.057 | 0, 0.041 | 0, 0.028 | 0, 0.011 |
+| Two stops close together | 9.914, 1.215 | 0.203, 0.303 | 0.088, 0.104 | 0.034, 0.042 | 0.013, 0.017 | 0, 0 |
+| Stops on a line | 5.160, 0.191 | 0.072, 0.144 | 0.024, 0.076 | 0.008, 0.032 | 0, 0.009 | 0, 0 |
+| Stops in one corner | 1.989, 0.934 | 0.203, 0.493 | 0.067, 0.180 | 0.023, 0.080 | 0.009, 0.051 | 0.001, 0.009 |
+| Spread | 0.426, 0.164 | 0.074, 0.114 | 0.013, 0.039 | 0.003, 0.010 | 0, 0.003 | 0, 0 |
+| Stops just outside the box | 0.469, 0.317 | 0.055, 0.197 | 0.009, 0.076 | 0.001, 0.017 | 0, 0.004 | 0, 0 |
+| Thin box | 1.051, 0.204 | 0.001, 0.048 | 0, 0.005 | 0, 0.001 | 0, 0 | 0, 0 |
+| Finch et al., Figure 8: two points make a ramp | – | 0.026, 0.083 | 0.003, 0.024 | 0, 0.005 | 0, 0 | 0, 0 |
+
+How far the box's colors are from their average, with discs, against the series with no tension:
+
+| Preset | The series at 12 | The plane at 4 | 8 | 12 |
+|---|---|---|---|---|
+| Four stops | 81% | 89% | 77% | 70% |
+| Three stops | 79% | 87% | 75% | 68% |
+| Six stops | 89% | 93% | 86% | 80% |
+| Scattered sunset | 83% | 95% | 87% | 80% |
+| Two stops close together | 38% | 53% | 38% | 31% |
+| Stops on a line | 78% | 84% | 75% | 69% |
+| Stops in one corner | 65% | 77% | 64% | 57% |
+| Spread | 73% | 84% | 70% | 62% |
+| Stops just outside the box | 84% | 87% | 78% | 71% |
+| Thin box | 79% | 75% | 64% | 58% |
+| Finch et al., Figure 8: two points make a ramp | 70% | 77% | 64% | 57% |
+
+How far the series' gradient over a box changes when the box is made twice as wide, the stops left where they
+were, with discs. The plane's doesn't change:
+
+| Preset | None | 4 | 8 | 12 | 16 | 24 |
+|---|---|---|---|---|---|---|
+| Four stops | 0.083 | 0.085 | 0.085 | 0.082 | 0.078 | 0.073 |
+| Three stops | 0.206 | 0.120 | 0.089 | 0.077 | 0.070 | 0.062 |
+| Six stops | 0.029 | 0.037 | 0.048 | 0.053 | 0.055 | 0.056 |
+| Scattered sunset | 0.176 | 0.140 | 0.117 | 0.103 | 0.094 | 0.085 |
+| Two stops close together | 0.367 | 0.184 | 0.088 | 0.057 | 0.043 | 0.030 |
+| Stops on a line | 0.344 | 0.226 | 0.172 | 0.146 | 0.132 | 0.115 |
+| Stops in one corner | 0.124 | 0.033 | 0.019 | 0.015 | 0.013 | 0.011 |
+| Spread | 0.101 | 0.107 | 0.097 | 0.087 | 0.080 | 0.071 |
+| Stops just outside the box | 0.219 | 0.203 | 0.179 | 0.162 | 0.151 | 0.136 |
+| Thin box | 0.034 | 0.007 | 0.010 | 0.012 | 0.014 | 0.015 |
+| Finch et al., Figure 8: two points make a ramp | 0.086 | 0.051 | 0.040 | 0.036 | 0.033 | 0.029 |
+
+- **In the plane it takes less tension.** With discs the plane is within 0.01 of the stops' colors at 8 in every
+  preset, and within 0.07 at 4. The box needs 12 for most and 24 for "Stops in one corner".
+- **And keeps about as much color.** The plane at 8 keeps a little less than the series at 12, and at 4 more, in
+  all but "Thin box".
+- **Points nearly do.** Without discs the plane is within 0.04 at 12 and 0.013 at 16.
+- **It doesn't depend on the box.** The series' gradient moves by 0.01 to 0.16 at a tension of 12 when the box doubles,
+  and by more with none. The plane's is the same wherever the box's edges are, as the thin plate spline's is. The tension is a
+  length, and here it's in the box's shorter side, which is the one thing left that's the box's.
+- **It isn't the series' gradient.** At a tension of 12 the two are 0.10 to 0.27 apart: the box's edges are mirrors,
+  and the plane has none.
+- **What it costs.** A sum over every place for every pixel, as the thin plate spline has, where the series' table
+  costs the same however many stops there are; and K0, which is two short polynomials.
+
+So for a gradient from points alone, the spline in tension with small discs and a tension of about 8 is the thin
+plate spline WebKit draws with one function changed, and it has none of what was wrong with it: it stays within
+the stops' colors, it doesn't run away past them, and it needs no special case for stops on a line.
+
+## What it doesn't cover
+
+How it looks beside the others, which the editor is for. A disc held as a disc and not as a ring of points. What
+the tension should be measured in, if not the box's shorter side: the stops' own reach is the other choice, and
+`../overshoot`'s Which tension says the series' needs didn't follow it.
