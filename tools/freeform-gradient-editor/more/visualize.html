@@ -1,3 +1,14 @@
+            <div id="cutRow" class="row" title="How many of the table's cosines are added up, each way.">
+                <label for="cut">Cosines</label>
+                <input id="cut" type="range" min="1" max="64" step="1">
+                <output id="cutValue"></output>
+                <button id="playCut" class="small">Play</button>
+            </div>
+            <div id="waveRow" class="row" title="Which cosine: how many half waves it has across the box, m, and down it, n. Click a cell of the table to choose one.">
+                <label for="waveAcross">Cosine</label>
+                m <input id="waveAcross" class="percent" type="number" min="0" max="63" step="1" title="Half waves across the box">
+                n <input id="waveDown" class="percent" type="number" min="0" max="63" step="1" title="Half waves down the box">
+            </div>
             <div id="normalizationRow" class="row">
                 <label><input type="checkbox" id="normalization"> The thin plate spline's normalization</label>
                 <button class="info" aria-controls="normalizationNotes" title="About the spline's normalization" aria-label="About the spline's normalization" aria-expanded="false"></button>

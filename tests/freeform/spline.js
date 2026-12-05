@@ -78,7 +78,8 @@ test("with one-texel stops and natural edges the biharmonic model is nearer the 
     set("numbers", true);
     set("resolution", "256");
     await preset("Four stops");
-    const apart = async () => difference((await grab(0)).values, (await grab(1)).values);
+    await showEvery();
+    const apart = async () => difference((await grab(0)).values, (await grab(box("biharmonic"))).values);
     const mirrored = await apart();
     set("edges", "natural");
     set("stopSize", "texel");

@@ -4909,7 +4909,8 @@ const MODEL_RENDERERS = {};
 // it. The other boxes show the gradient.
 const SCALAR_VIEWS = {};
 
-// What an editor adds to the shared page: viewAvailable(name), for its own views; numbers(view, readout), more text
+// What an editor adds to the shared page: defaultModels, the boxes shown to start with if not all of them;
+// viewAvailable(name), for its own views; numbers(view, readout), more text
 // under a box; sample(view, p), more lines for the color under the pointer.
 const EXTRA = {};
 
@@ -6505,7 +6506,7 @@ function commonState() {
         backdrop: state?.backdrop ?? "checkerboard",
         backdropColor: state?.backdropColor ?? "#ffffff",
         resolution: state?.resolution ?? 512,
-        models: state?.models ?? MODELS.slice(),
+        models: state?.models ?? EXTRA.defaultModels?.slice() ?? MODELS.slice(),
         view: state?.view ?? "gradient",
         level: state?.level ?? 2,
         steps: state?.steps ?? 6,

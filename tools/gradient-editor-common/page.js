@@ -1196,7 +1196,7 @@ function commonState() {
         backdrop: state?.backdrop ?? "checkerboard",
         backdropColor: state?.backdropColor ?? "#ffffff",
         resolution: state?.resolution ?? 512,
-        models: state?.models ?? MODELS.slice(),
+        models: state?.models ?? EXTRA.defaultModels?.slice() ?? MODELS.slice(),
         view: state?.view ?? "gradient",
         level: state?.level ?? 2,
         steps: state?.steps ?? 6,

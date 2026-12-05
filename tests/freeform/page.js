@@ -1,12 +1,14 @@
-// The page's own features: the three models' boxes, color spaces, views, panels, and links.
+// The page's own features: the models' boxes, color spaces, views, panels, and links.
 
-test("three boxes, the thin plate spline first", async t => {
-    t.equal(MODELS.join(), "spline,biharmonic,harmonic", "the models");
+test("four boxes, the thin plate spline first and the biharmonic grid hidden", async t => {
+    t.equal(MODELS.join(), "spline,series,biharmonic,harmonic", "the models");
+    t.equal(state.models.join(), "spline,series,harmonic", "the models shown to start with");
     t.equal(views.filter(view => !view.figure.hidden).length, 3, "boxes shown to start with");
     t.equal(views[0].renderer.constructor.name, "SplineRenderer", "the spline's renderer");
-    t.equal(views[1].renderer.constructor.name, "WebGPUFreeformGradientRenderer", "the biharmonic's renderer");
+    t.equal(views[1].renderer.constructor.name, "SeriesRenderer", "the series' renderer");
+    t.equal(views[2].renderer.constructor.name, "WebGPUFreeformGradientRenderer", "the biharmonic grid's renderer");
     const buttons = [...document.querySelectorAll("#modelBar button")];
-    t.equal(buttons.map(button => button.textContent).join("|"), "Thin plate spline|Biharmonic|Harmonic", "the model buttons");
+    t.equal(buttons.map(button => button.textContent).join("|"), "Thin plate spline|Biharmonic series|Biharmonic grid|Harmonic grid", "the model buttons");
     t.ok($("output").value.startsWith("background-image: freeform-gradient(in oklab,"), "the CSS is the spline's by default");
     set("space", "srgb");
     t.ok(cssText().startsWith("background-image: freeform-gradient(#"), "with no interpolation method when it's the one WebKit would choose");
@@ -16,15 +18,15 @@ test("three boxes, the thin plate spline first", async t => {
     t.ok(views[0].figure.hidden && !views[1].figure.hidden, "its button hides the spline's box");
     t.ok($("output").value.startsWith("background-image: freeform-gradient(biharmonic in oklab,"), "and the CSS names the first model shown");
     buttons[1].click();
-    buttons[2].click();
+    buttons[3].click();
     t.equal(state.models.join(), "harmonic", "the last model shown stays");
     buttons[0].click();
     buttons[1].click();
     await sleep(300);
-    t.equal(state.models.join(), "spline,biharmonic,harmonic", "the models come back in their order");
+    t.equal(state.models.join(), "spline,series,harmonic", "the models come back in their order");
     $("aboutButton").click();
     await sleep(200);
-    t.equal(views.map(view => view.figure.querySelectorAll(".modelPros li").length).join(), "5,5,3", "each model's pros");
+    t.equal(views.map(view => view.figure.querySelectorAll(".modelPros li").length).join(), "5,5,5,3", "each model's pros");
 });
 
 test("a preset's note shows when its info button is clicked", async t => {
@@ -72,7 +74,7 @@ test("every interpolation space and view draws", async t => {
     }
     set("space", "oklch");
     selection = 0;
-    for (const view of ["holds", "gamut", "isolines", "difference", "level", "relaxation", "influence", "plane", "term", "basis", "gradient"]) {
+    for (const view of ["holds", "gamut", "isolines", "difference", "level", "relaxation", "influence", "plane", "term", "basis", "table", "partial", "wave", "pull", "seriesTerm", "mirror", "gradient"]) {
         set("view", view);
         await sleep(450);
         t.equal($("view").value, view, `the ${view} view is available`);
@@ -86,7 +88,7 @@ test("every interpolation space and view draws", async t => {
     for (const id of ["crossSection", "sheet", "numbers", "otherCurves"])
         set(id, true);
     await sleep(2500);
-    t.equal(views.filter(view => view.readout).length, 3, "boxes read back for the panels");
+    t.equal(views.filter(view => !view.figure.hidden && view.readout).length, 3, "boxes read back for the panels");
     t.ok(/texels/.test(views[0].numbers.textContent), "the spline's box has numbers");
 });
 
@@ -106,7 +108,7 @@ test("bad links are made sound", async t => {
     const decoded = decodeState(bad);
     t.equal(decoded.stops.length, 2, "a link's unsound stops are dropped");
     t.equal(decoded.stops[1].spread, 100, "and a spread kept to 100%");
-    t.equal(`${decoded.models.join("+")} ${decoded.steps} ${decoded.view} ${decoded.resolution} ${decoded.stopSize}`, "spline+biharmonic+harmonic 12 gradient 512 disc", "and its settings");
+    t.equal(`${decoded.models.join("+")} ${decoded.steps} ${decoded.view} ${decoded.resolution} ${decoded.stopSize}`, "spline+series+harmonic 12 gradient 512 disc", "and its settings");
     t.equal(decodeState(btoa(JSON.stringify({ v: 1, stops: 5 }))), null, "a link with no stops isn't read");
     t.equal(decodeState(btoa(JSON.stringify({ v: 1, stops: [], models: ["harmonic", "spline"] }))).models.join(), "spline,harmonic", "a link's models are put in order");
 });
@@ -130,14 +132,16 @@ test("links from the editor this one replaced are read", async t => {
 test("free edges are open and natural at once", async t => {
     await preset("Stops just outside the box");
     set("numbers", true);
+    await showEvery();
+    const grid = box("biharmonic");
     set("edges", "mirrored");
-    const mirrored = await grab(1);
+    const mirrored = await grab(grid);
     const corner = readout => sampleReadout(readout, [0.98, 0.5]);
     set("edges", "free");
-    const free = await grab(1);
+    const free = await grab(grid);
     t.ok(!gpuError, `free edges gave a WebGPU error: ${gpuError}`);
     t.equal(free.window.join(), "0.25,0.25,0.5,0.5", "the box is the middle of the grid");
-    t.ok(views[1].renderer.gradient.naturalEdges, "and nothing holds its sides");
+    t.ok(views[grid].renderer.gradient.naturalEdges, "and nothing holds its sides");
     // The magenta stop is outside the box's right side: only the bigger grid takes it in.
     t.above(difference(corner(free), corner(mirrored)), 0.05, "a stop outside the box changes the colors beside it");
 });
@@ -161,15 +165,15 @@ test("the spline's own views, numbers and shares", async t => {
     t.ok($("view").querySelector('[value="basis"]').disabled, "U(r) needs a selected stop");
     set("view", "gradient");
     await grab(0);
-    await grab(2);
+    await grab(3);
     await sleep(300);
     t.ok(/Past the stops' colors, in Oklab: [\d.]+ lighter, [\d.]+ darker/.test(views[0].numbers.textContent), "the spline goes past the stops' colors");
     t.ok(/\na\t.*\nb\t.*\nc\t.*\nw1\t/.test(views[0].numbers.textContent), "and its box has the spline's coefficients");
-    t.ok(/Within the stops' colors/.test(views[2].numbers.textContent), "the harmonic model stays within them");
-    t.ok(views[0].worst && !views[2].worst, "the spline's box marks where it goes furthest");
+    t.ok(/Within the stops' colors/.test(views[3].numbers.textContent), "the harmonic model stays within them");
+    t.ok(views[0].worst && !views[3].worst, "the spline's box marks where it goes furthest");
     const shares = EXTRA.sample(views[0], state.stops[1].p)[0];
     t.equal(shares, "Each stop's share: 1: 0%, 2: 100%, 3: 0%, 4: 0%", "at a stop, the color is all that stop's");
-    t.equal(EXTRA.sample(views[1], [0.5, 0.5]).length, 0, "the grid models' boxes have no shares");
+    t.equal(EXTRA.sample(views[2], [0.5, 0.5]).length, 0, "the grid models' boxes have no shares");
     t.ok(!shown("normalizationNote"), "the normalization's note waits for its info button");
     document.querySelector('[aria-controls="normalizationNotes"]').click();
     await sleep(200);

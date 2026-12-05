@@ -40,6 +40,7 @@ const MODEL_RENDERERS = {};
 // it. The other boxes show the gradient.
 const SCALAR_VIEWS = {};
 
-// What an editor adds to the shared page: viewAvailable(name), for its own views; numbers(view, readout), more text
+// What an editor adds to the shared page: defaultModels, the boxes shown to start with if not all of them;
+// viewAvailable(name), for its own views; numbers(view, readout), more text
 // under a box; sample(view, p), more lines for the color under the pointer.
 const EXTRA = {};

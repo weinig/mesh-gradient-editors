@@ -1,10 +1,21 @@
 // Adding, moving and removing stops.
 
+// A box's place among the boxes, by its model.
+const box = model => MODELS.indexOf(model);
+
+// Shows every box: the biharmonic grid's starts hidden.
+async function showEvery() {
+    state.models = MODELS.slice();
+    changed();
+    await sleep(400);
+}
+
 // A key pressed with nothing focused.
 const press = (key, more = {}) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more }));
 
 test("clicks add stops, drags move them, in any box", async t => {
     await preset("Three stops");
+    await showEvery();
     for (const [index, view] of views.entries()) {
         const mouse = pointer(index);
         await mouse.click(0.6, 0.55);
@@ -15,13 +26,13 @@ test("clicks add stops, drags move them, in any box", async t => {
         t.below(Math.hypot(state.stops.at(-1).p[0] - 0.3, state.stops.at(-1).p[1] - 0.6), 0.01, "a drag moves it");
     }
     await pointer(0).drag([[0.3, 0.6], [0.1, 0.8], [-0.03, 0.9]]);
-    t.equal(state.stops.length, 6, "a stop dragged a little outside the box stays");
+    t.equal(state.stops.length, 3 + views.length, "a stop dragged a little outside the box stays");
     t.below(Math.abs(state.stops.at(-1).p[0] + 0.03), 0.01, "outside it");
     const count = state.stops.length;
     await pointer(0).click(-0.05, 0.3);
     t.equal(state.stops.length, count, "a click outside the box adds nothing");
     await pointer(0).drag([[-0.03, 0.9], [-0.2, 1.1], [-0.4, 1.4]]);
-    t.equal(state.stops.length, 5, "a stop dragged well clear of the box goes");
+    t.equal(state.stops.length, 2 + views.length, "a stop dragged well clear of the box goes");
 });
 
 test("a new stop takes the spline's color there, so the spline barely changes", async t => {
@@ -35,15 +46,18 @@ test("a new stop takes the spline's color there, so the spline barely changes", 
 
 test("the spread circle is dragged in the grid models' boxes, and isn't in the spline's", async t => {
     await preset("Spread");
+    await showEvery();
+    const grid = box("biharmonic");
     selection = 2;
     changed();
     await sleep(200);
     const stop = state.stops[2];
     const [sx] = boxScale();
     const edge = stop.p[0] + spreadRadius(stop) / sx;
-    t.equal(hitTest(views[1], [edge * views[1].stage.clientWidth, stop.p[1] * views[1].stage.clientHeight])?.kind, "spread", "the circle's edge in the biharmonic box");
+    t.equal(hitTest(views[grid], [edge * views[grid].stage.clientWidth, stop.p[1] * views[grid].stage.clientHeight])?.kind, "spread", "the circle's edge in the biharmonic grid's box");
+    t.equal(hitTest(views[box("series")], [edge * views[grid].stage.clientWidth, stop.p[1] * views[grid].stage.clientHeight]), null, "the same place in the series' box");
     t.equal(hitTest(views[0], [edge * views[0].stage.clientWidth, stop.p[1] * views[0].stage.clientHeight]), null, "the same place in the spline's box");
-    await pointer(1).drag([[edge, stop.p[1]], [edge - 0.05, stop.p[1]], [edge - 0.1, stop.p[1]]]);
+    await pointer(grid).drag([[edge, stop.p[1]], [edge - 0.05, stop.p[1]], [edge - 0.1, stop.p[1]]]);
     t.below(state.stops[2].spread, 45, "dragging the circle inward lowers the spread from 60%");
     t.above(state.stops[2].spread, 5, "but not to nothing");
     t.equal(state.stops.length, 4, "and adds no stop");
@@ -78,6 +92,8 @@ test("the stop's fields, the list, and the buttons", async t => {
     set("stopX", "40");
     state.stops[1].weight = null;
     document.querySelector('#modelBar [data-model="spline"]').click();
+    t.ok(/freeform-gradient\(biharmonic in/.test(cssText()) && /oklch\(0\.7 0\.2 140\) 40% 22%,/.test(cssText()), "the series' is the biharmonic model's, with no spread");
+    document.querySelector('#modelBar [data-model="series"]').click();
     t.ok(/oklch\(0\.7 0\.2 140\) 40% 22% spread 30%/.test(cssText()), "a grid model's has the spread");
     document.querySelector('#modelBar [data-model="spline"]').click();
     $("addStop").click();
@@ -164,7 +180,8 @@ test("the paper's two points make a ramp in the spline and the biharmonic model"
     t.equal(`${state.edges} ${state.stopSize}`, "natural texel", "the preset sets natural edges and one-texel stops");
     set("space", "srgb");
     set("numbers", true);
-    for (const index of [0, 1]) {
+    await showEvery();
+    for (const index of [0, box("biharmonic")]) {
         const readout = await grab(index);
         const at = x => sampleReadout(readout, [x, 0.5])[0];
         const slope = (at(0.8) - at(0.3)) / 0.5;

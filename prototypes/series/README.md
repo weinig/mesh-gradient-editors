@@ -2,6 +2,7 @@
 
 For stops in a box with mirrored edges, the biharmonic model has an answer that can be written down: no grid, no
 mesh, and nothing to iterate. `series.py` computes it and compares the grid with it.
+The freeform editor's Biharmonic series box draws it.
 
     python3 prototypes/series/series.py                     needs NumPy and SciPy
     python3 prototypes/series/series.py --image out.png     and Pillow, for a picture
