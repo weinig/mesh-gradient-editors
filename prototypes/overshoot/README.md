@@ -351,6 +351,37 @@ With stops that hold points:
 - **In the editor it looks the part:** "Six stops" at 4 with discs is the thin plate spline's gradient without the
   glare past the stops, each stop a soft patch, and much like the series with the same tension beside it.
 
+### A tension for each stop
+
+`../tension-spline` went on to give each stop its own tension, the number over the distance to its nearest stop,
+and a disc sized from that distance too: 5% of the way there. The editor's Tension in has it as Each stop's nearest
+stop. The same measurement, in oklab, with discs:
+
+| Preset | None | 2 | 3 | 4 | 6 |
+|---|---|---|---|---|---|
+| Four stops | 0.145, 42%, 234% | 0.001, 5%, 170% | 0.001, 0%, 161% | 0.001, 0%, 154% | 0.001, 0%, 142% |
+| Three stops | 0.231, 45%, 311% | 0.001, 0%, 188% | 0.001, 0%, 179% | 0.001, 0%, 171% | 0.001, 0%, 158% |
+| Six stops | 0.103, 13%, 184% | 0.001, 0%, 161% | 0.001, 0%, 156% | 0.001, 0%, 151% | 0.001, 0%, 143% |
+| Scattered sunset | 0.073, 24%, 225% | 0.001, 0%, 181% | 0.001, 0%, 174% | 0.001, 0%, 167% | 0.001, 0%, 156% |
+| Two stops close together | 10.244, 91%, 6255% | 0.002, 0%, 201% | 0.002, 0%, 168% | 0.002, 0%, 150% | 0.003, 0%, 130% |
+| Stops on a line | 0.161, 20%, 195% | 0.001, 1%, 155% | 0.001, 0%, 145% | 0.001, 0%, 138% | 0.001, 0%, 128% |
+| Stops in one corner | 0.673, 77%, 682% | 0.001, 3%, 182% | 0.001, 0%, 164% | 0.001, 0%, 153% | 0.001, 0%, 139% |
+| Spread | 0.194, 46%, 196% | 0.003, 0%, 114% | 0.001, 0%, 107% | 0.001, 0%, 102% | 0.001, 0%, 96% |
+| Opacity | 2.290, 80%, 316% | 0.141, 72%, 190% | 0.049, 13%, 176% | 0.006, 2%, 166% | 0, 0%, 152% |
+| A color wheel | 0.272, 100%, 199% | 0.001, 66%, 145% | 0.001, 49%, 139% | 0.001, 39%, 135% | 0.002, 21%, 127% |
+| Stops just outside the box | 0.149, 41%, 239% | 0.001, 0%, 190% | 0.001, 0%, 183% | 0.001, 0%, 177% | 0.001, 0%, 166% |
+| Thin box | 0.319, 62%, 186% | 0.001, 0%, 129% | 0.001, 0%, 126% | 0.001, 0%, 123% | 0.001, 0%, 117% |
+| Missing components | 0.237, 74%, 259% | 0.001, 39%, 183% | 0.001, 32%, 177% | 0.001, 31%, 171% | 0.002, 23%, 161% |
+| Finch et al., Figure 8: two points make a ramp | 0.323, 16%, 381% | 0.001, 0%, 209% | 0.001, 0%, 191% | 0.001, 0%, 179% | 0.002, 0%, 161% |
+
+- **At 3 it's within 0.002 in every preset but "Opacity"**, at 0.049, which at 4 is 0.006. "Two stops close
+  together" is 0.002 where one tension in the stops' scale left 0.026 at 4, and "Spread" 0.001 where it left 0.085:
+  discs sized from the nearest stop can't overlap.
+- **It keeps the colors as well:** at 3, as much as a tension of 4 in the stops' scale or more, to within 2%, in
+  every preset but "Two stops close together", whose 336% there was the overshoot.
+- **"A color wheel" and "Missing components" are still partly outside sRGB,** 49% and 32% at 3, without being
+  past their stops' colors: as with one tension, that's oklab between those stops and not the sheet.
+
 ## What it doesn't cover
 
 How each looks. The weighted average is level at every stop and carries no slope past them, so its stops show as
@@ -360,6 +391,5 @@ here weighs that against the overshoot.
 Limits that aren't component by component: gamut mapping in place of clamping, or a limit on the color as it's
 drawn. And limiting the biharmonic grid, which has no setting for it.
 
-A disc held as a disc, not as a ring of points: a pull spread around its rim, as `../lines` tried for a line. A
-tension that differs from place to place. And how the tensioned series looks beside the others, which the numbers
-here only stand in for.
+A disc held as a disc, not as a ring of points: a pull spread around its rim, as `../lines` tried for a line. And
+how the tensioned series looks beside the others, which the numbers here only stand in for.

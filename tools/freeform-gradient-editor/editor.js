@@ -448,8 +448,11 @@ function fitSpline(colors) {
     if (tension && state.tensionIn === "nearest" && own.length > 1) {
         const nearest = new Map(own.map(point => [point.stop, Math.min(...own.filter(other => other !== point)
             .map(other => Math.hypot(point.position[0] - other.position[0], point.position[1] - other.position[1])))]));
-        for (const point of points)
-            point.tension = state.tension / (nearest.get(point.stop) ?? 1);
+        for (const point of points) {
+            const apart = nearest.get(point.stop);
+            if (apart > 0 && Number.isFinite(apart))
+                point.tension = state.tension / apart;
+        }
         tension = points.reduce((sum, point) => sum + point.tension, 0) / points.length;
     }
 
@@ -947,9 +950,35 @@ function seriesBox() {
 // a sheet held level all round its rim is level inside. Where discs overlap, each keeps the part nearer its own
 // stop: a ring's point that's nearer another stop than its own, or within 3% of being so, is left out, which leaves
 // room between two colors for the sheet to get from one to the other.
+//
+// With each stop's tension its own, its disc is sized from its nearest stop too: 5% of the way there, and with its
+// spread up to 40%, where two stops' discs are still a fifth of the way apart, so none overlap and none is left
+// out. The ring's points are then 5% of that distance apart and the second ring is from 10%. Nothing about the
+// gradient is then measured in the box.
 const SERIES_STOPS = ["point", "disc"];
-const seriesRadius = stop => state.seriesStops === "disc" ? STOP_RADIUS + (FULL_SPREAD - STOP_RADIUS) * stop.spread / 100 : 0;
-const ringCount = radius => clamp(Math.round(2 * Math.PI * radius / 0.015), 8, 48);
+const NEAREST_DISC = 0.05, NEAREST_FULL_SPREAD = 0.4, NEAREST_SECOND_RING = 0.1;
+// How far a stop is from its nearest other stop, in units of the box's shorter side, leaving out any at its own
+// place; Infinity if there's none.
+function nearestStop(i) {
+    const [sx, sy] = boxScale();
+    const stop = state.stops[i];
+    let nearest = Infinity;
+    state.stops.forEach((other, j) => {
+        const apart = Math.hypot((other.p[0] - stop.p[0]) * sx, (other.p[1] - stop.p[1]) * sy);
+        if (j !== i && apart > 0)
+            nearest = Math.min(nearest, apart);
+    });
+    return nearest;
+}
+// The nearest stop's distance if discs are sized from it, and otherwise 0.
+const discsFrom = i => state.tensionIn === "nearest" && state.tension > 0 && Number.isFinite(nearestStop(i)) ? nearestStop(i) : 0;
+function seriesRadius(stop) {
+    if (state.seriesStops !== "disc")
+        return 0;
+    const from = discsFrom(state.stops.indexOf(stop));
+    return from ? from * (NEAREST_DISC + (NEAREST_FULL_SPREAD - NEAREST_DISC) * stop.spread / 100) : STOP_RADIUS + (FULL_SPREAD - STOP_RADIUS) * stop.spread / 100;
+}
+const ringCount = (radius, apart = 0.015) => clamp(Math.round(2 * Math.PI * radius / apart), 8, 48);
 const SECOND_RING = 0.03;
 
 // The places of a stop's ring, in units of the box's shorter side from the box's corner: none unless stops hold discs.
@@ -958,14 +987,16 @@ function ringPlaces(i) {
     const stop = state.stops[i];
     const center = [stop.p[0] * sx, stop.p[1] * sy];
     const radius = seriesRadius(stop);
-    const count = radius ? ringCount(radius) : 0;
-    const rings = radius >= SECOND_RING ? [[radius, 0], [radius * (1 - 2 * Math.PI / count), 0.5]] : [[radius, 0]];
+    const from = discsFrom(i);
+    const count = radius ? ringCount(radius, from ? NEAREST_DISC * from : undefined) : 0;
+    const second = from ? radius >= NEAREST_SECOND_RING * from * (1 - 1e-9) : radius >= SECOND_RING;
+    const rings = second ? [[radius, 0], [radius * (1 - 2 * Math.PI / count), 0.5]] : [[radius, 0]];
     const places = [];
     for (const [reach, turn] of rings) {
         for (let k = 0; k < count; ++k) {
             const angle = 2 * Math.PI * (k + turn) / count;
             const raw = [center[0] + reach * Math.cos(angle), center[1] + reach * Math.sin(angle)];
-            const nearer = state.stops.some((other, j) => j !== i && Math.hypot(raw[0] - other.p[0] * sx, raw[1] - other.p[1] * sy) < reach + SECOND_RING);
+            const nearer = !from && state.stops.some((other, j) => j !== i && Math.hypot(raw[0] - other.p[0] * sx, raw[1] - other.p[1] * sy) < reach + SECOND_RING);
             if (!nearer)
                 places.push(raw);
         }
@@ -1628,7 +1659,7 @@ const MODEL_ABOUT = {
 
 const VIEW_NOTES = {
     gradient: "The gradient each model draws from the same stops.",
-    holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The thin plate spline, the biharmonic series and the weighted average have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box, and with Stops hold set to A disc, the points of its ring as well, which its box shows as dots. Set Grid to 128 to see the texels.",
+    holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The thin plate spline, the biharmonic series and the weighted average have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box, and with Stops hold set to A disc, the points of its ring as well, which its box shows as dots. With each stop's tension its own, a disc is 5% of the way to the stop's nearest stop, and with its spread up to 40%. Set Grid to 128 to see the texels.",
     gamut: "Hatching marks where the colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The thin plate spline keeps its slope past the stops, across the whole plane, so it goes furthest. The biharmonic model does the same but ends at the box. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to, and the weighted average is an average of the stops' colors themselves. In oklab, a mix of two colors inside sRGB can also fall outside it, in any model.",
     isolines: "Lines of equal lightness, every 0.025 of Oklab L. The thin plate spline's and the biharmonic model's bend smoothly through and around the stops, since their slopes are continuous; the spline's run on past the box as they are, and the biharmonic model's turn to meet a mirrored edge squarely. The harmonic model's ring each stop tightly and kink around it. The weighted average's ring each stop too, and nowhere go past the lightest or darkest stop.",
     influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's and the weighted average's stay between 0 and 1. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. The thin plate spline's grows without limit away from the stops.",
@@ -2051,7 +2082,8 @@ for (const view of views) {
         if (hit?.kind === "section") {
             drag = { kind: "section", end: hit.end };
         } else if (hit?.kind === "spread") {
-            drag = { kind: "spread", index: hit.index };
+            // A disc sized from the nearest stop is dragged in that distance.
+            drag = { kind: "spread", index: hit.index, from: takesDiscs(view.model) ? discsFrom(hit.index) : 0 };
         } else if (hit?.kind === "stop") {
             selection = hit.index;
             drag = { kind: "stop", index: hit.index, start: at, origin: state.stops[hit.index].p.slice() };
@@ -2093,7 +2125,8 @@ for (const view of views) {
         if (drag.kind === "spread") {
             const [sx, sy] = boxScale();
             const reach = Math.hypot((at[0] - stop.p[0]) * sx, (at[1] - stop.p[1]) * sy);
-            stop.spread = Math.round(clamp((reach - STOP_RADIUS) / (FULL_SPREAD - STOP_RADIUS), 0, 1) * 100);
+            stop.spread = Math.round(clamp(drag.from ? (reach / drag.from - NEAREST_DISC) / (NEAREST_FULL_SPREAD - NEAREST_DISC)
+                : (reach - STOP_RADIUS) / (FULL_SPREAD - STOP_RADIUS), 0, 1) * 100);
         } else {
             const delta = subtract(at, drag.start);
             stop.p = [drag.origin[0] + delta[0], drag.origin[1] + delta[1]];

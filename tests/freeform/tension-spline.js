@@ -172,3 +172,59 @@ test("with each stop's nearest stop, a stop's tension is its own, and close stop
     t.ok(/freeform-gradient\(spline tension 3 nearest in /.test((state.models = ["spline"], cssText())), "and the CSS");
     t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
 });
+
+test("with each stop's nearest stop, its disc is sized from it too, and the gradient is the same in any box", async t => {
+    set("space", "srgb");
+    set("numbers", true);
+    await preset("Six stops");
+    set("seriesStops", "disc");
+    set("tension", 3);
+    set("tensionIn", "box");
+    t.below(Math.abs(seriesRadius(state.stops[0]) - 0.01), 1e-12, "in the box's shorter side a disc is 1% of it");
+    set("tensionIn", "nearest");
+    const [sx, sy] = boxScale();
+    const nearest = i => Math.min(...state.stops.filter((_, j) => j !== i).map(other => Math.hypot((other.p[0] - state.stops[i].p[0]) * sx, (other.p[1] - state.stops[i].p[1]) * sy)));
+    state.stops.forEach((stop, i) => t.below(Math.abs(seriesRadius(stop) - 0.05 * nearest(i)), 1e-12, `stop ${i}'s disc is 5% of the way to its nearest`));
+    t.equal(ringPlaces(0).length, 8, "a ring of 8");
+    state.stops.forEach((_, i) => ringPlaces(i).forEach(place =>
+        t.below(Math.abs(Math.hypot(place[0] - state.stops[i].p[0] * sx, place[1] - state.stops[i].p[1] * sy) - 0.05 * nearest(i)), 1e-12, "on the disc's rim")));
+    // The same stops in a box twice as wide and half again as tall: the same colors at the same places.
+    const spline = currentSpline();
+    const before = state.stops.map(stop => stop.p.slice());
+    const probes = [[0.3, 0.4], [0.55, 0.2], [0.8, 0.75], [0.1, 0.9]];
+    const first = probes.map(p => splineColor(spline, p));
+    const { width, height } = state;
+    state.stops.forEach(stop => stop.p = [stop.p[0] / 2, stop.p[1] / 1.5]);
+    Object.assign(state, { width: 2 * width, height: 1.5 * height });
+    changed();
+    await sleep(300);
+    const wide = currentSpline();
+    let most = 0;
+    probes.forEach((p, i) => splineColor(wide, [p[0] / 2, p[1] / 1.5]).forEach((v, k) => most = Math.max(most, Math.abs(v - first[i][k]))));
+    t.below(most, 1e-8, "the same in a larger box");
+    state.stops.forEach((stop, i) => stop.p = before[i]);
+    Object.assign(state, { width, height });
+    // A wide disc has a second ring, and with its spread at its most is 40% of the way to its nearest stop.
+    state.stops[0].spread = 100;
+    changed();
+    await sleep(300);
+    t.below(Math.abs(seriesRadius(state.stops[0]) - 0.4 * nearest(0)), 1e-12, "at a spread of 100, 40% of the way");
+    t.equal(ringPlaces(0).length, 96, "two rings of 48, none left out");
+    const readout = await grab(SPLINE);
+    const colors = stopColors();
+    let past = 0;
+    for (let i = 0; i < readout.values.length; ++i) {
+        const k = i % 4, own = colors.map(color => color[k]);
+        if (k < 3)
+            past = Math.max(past, Math.min(...own) - readout.values[i], readout.values[i] - Math.max(...own));
+    }
+    t.below(past, 0.02, "how far past the stops' components with a wide disc");
+    // Two stops at one place: the one that's used has a tension from the nearest stop elsewhere.
+    state.stops[0].spread = 0;
+    state.stops[1].p = state.stops[0].p.slice();
+    changed();
+    await sleep(300);
+    const shared = currentSpline();
+    t.ok(shared.tensions.every(v => Number.isFinite(v) && v > 0), "stops at one place leave every tension finite");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});

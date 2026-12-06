@@ -65,6 +65,19 @@ test("measure", async t => {
                         row.plane[holds][tension] = { worst: tense.past?.worst ?? 0, outside: tense.stats.outside / tense.stats.count, spread: spreadOf(tense.values) };
                     }
                 }
+                // And with each stop's tension its own, over the distance to its nearest stop.
+                row.nearest = { point: {}, disc: {} };
+                state.tensionIn = "nearest";
+                for (const holds of ["point", "disc"]) {
+                    state.seriesStops = holds;
+                    for (const tension of [2, 3, 4, 6]) {
+                        state.tension = tension;
+                        changed();
+                        const tense = await grab(index);
+                        numbersText(view);
+                        row.nearest[holds][tension] = { worst: tense.past?.worst ?? 0, outside: tense.stats.outside / tense.stats.count, spread: spreadOf(tense.values) };
+                    }
+                }
                 state.tension = 0;
                 state.tensionIn = "box";
                 state.seriesStops = "point";

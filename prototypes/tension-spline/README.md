@@ -179,13 +179,88 @@ how far past the stops' components, and the colors kept against a tension of 4 i
   above it, in all but "Two stops close together", whose two near stops are tight spots, which is what stops their slope
   from carrying across the box.
 - **It needs nothing but the stops.** No box, no scale, no number to choose: 3 or 4 could be fixed.
-- **What isn't known.** Whether the solve can fail, now that its matrix isn't symmetric: it didn't here. And how
-  it feels to drag a stop past another, when which stop is nearest changes: the tension changes without a jump,
-  but with a corner.
 
 The editor's Tension in has it as Each stop's nearest stop, for the spline.
+
+### Looked at harder
+
+    python3 prototypes/tension-spline/each.py             takes a few minutes
+
+That left three things open: whether the solve can fail, now that its matrix isn't symmetric; the discs, which were
+still 1% of the box's shorter side; and the corner in a stop's tension when which stop is nearest changes.
+
+**The disc, from the nearest stop too.** A disc that's a share of the stop's distance to its nearest stop, with the
+tension 3 over that distance. Then nothing is measured in the box, and the same stops drawn larger, smaller or
+elsewhere make the same gradient. Past the stops' components, and the colors kept against a disc of 1% of the box:
+
+| Preset | 2% of nearest | 5% | 10% | 5%, tension 4 |
+|---|---|---|---|---|
+| Four stops | 0.001, 100% | 0.001, 101% | 0.006, 104% | 0.001, 96% |
+| Three stops | 0.004, 100% | 0.002, 102% | 0.006, 105% | 0.002, 97% |
+| Six stops | 0.002, 100% | 0.002, 101% | 0.004, 105% | 0.002, 98% |
+| Scattered sunset | 0, 100% | 0.001, 101% | 0.005, 104% | 0.001, 97% |
+| Two stops close together | 0, 98% | 0, 98% | 0, 100% | 0, 87% |
+| Stops on a line | 0.001, 100% | 0.001, 101% | 0.005, 104% | 0.001, 96% |
+| Stops in one corner | 0.001, 100% | 0, 100% | 0.006, 103% | 0, 93% |
+| Spread | 0.001, 100% | 0.001, 101% | 0.004, 104% | 0.001, 93% |
+| Stops just outside the box | 0.003, 100% | 0.001, 102% | 0.008, 106% | 0.001, 98% |
+| Thin box | 0, 100% | 0.002, 103% | 0.007, 107% | 0.002, 100% |
+| Finch et al., Figure 8: two points make a ramp | 0, 100% | 0.001, 102% | 0.004, 106% | 0.001, 95% |
+
+5% is within 0.002 in every preset. The 10% column is one ring of 8, which is too few for its size; with a second
+ring one step in, as the editor's wide discs have, 10% is within 0.002 too.
+
+**Random stops.** 200 gradients of each kind, with 2 to 24 stops and random colors, in boxes from square to twice
+as wide, at a tension of 3. "Off the stops" is the worst miss of a stop's color at the stop.
+
+| Kind | Disc | Solves failed | Worst condition | Off the stops | Past the stops: median, 9 in 10, worst |
+|---|---|---|---|---|---|
+| Scattered | 1% of the box | 0 | 3 × 10⁶ | 3 × 10⁻¹³ | 0, 0.001, 0.064 |
+| | 5% of nearest | 0 | 6 × 10⁵ | 2 × 10⁻¹⁴ | 0, 0.001, 0.002 |
+| | none | 0 | 3 × 10² | 2 × 10⁻¹⁵ | 0.004, 0.016, 0.029 |
+| In clusters of three, 3% across | 1% of the box | 0 | 3 × 10⁶ | 2 × 10⁻¹¹ | 0.002, 0.378, 36 |
+| | 5% of nearest | 0 | 8 × 10⁵ | 3 × 10⁻¹⁴ | 0, 0, 0 |
+| | none | 0 | 8 × 10² | 8 × 10⁻¹⁵ | 0, 0, 0.004 |
+| On a line | 1% of the box | 0 | 1 × 10⁷ | 2 × 10⁻¹² | 0, 0.013, 1.8 |
+| | 5% of nearest | 0 | 9 × 10⁵ | 3 × 10⁻¹⁴ | 0, 0, 0.001 |
+| | none | 0 | 6 × 10² | 4 × 10⁻¹⁵ | 0, 0.006, 0.018 |
+| Within 0.0001 of a line | 1% of the box | 0 | 2 × 10⁶ | 2 × 10⁻¹² | 0, 0.016, 3.6 |
+| | 5% of nearest | 0 | 7 × 10⁵ | 2 × 10⁻¹⁴ | 0, 0, 0.001 |
+| | none | 0 | 6 × 10² | 4 × 10⁻¹⁵ | 0, 0.007, 0.023 |
+| On a grid | 1% of the box | 0 | 3 × 10⁵ | 1 × 10⁻¹⁴ | 0, 0.001, 0.001 |
+| | 5% of nearest | 0 | 3 × 10⁵ | 1 × 10⁻¹⁴ | 0, 0.001, 0.002 |
+| | none | 0 | 2 × 10² | 2 × 10⁻¹⁵ | 0.006, 0.017, 0.057 |
+| In pairs 0.001 apart | 1% of the box | 0 | 7 × 10⁶ | 3 × 10⁻¹³ | 0, 0, 0.114 |
+| | 5% of nearest | 0 | 1 × 10⁶ | 6 × 10⁻¹⁴ | 0, 0, 0.001 |
+| | none | 0 | 1 × 10³ | 2 × 10⁻¹⁴ | 0, 0, 0.005 |
+
+- **The solve never failed,** in 3,600 gradients, and its condition number stays under 10⁷, which double
+  precision takes easily. That isn't a proof.
+- **A disc of 5% of the way to the nearest stop is never more than 0.002 past the stops' colors,** in 1,200 random
+  gradients, with 4 in place of 3 the same.
+- **A disc of 1% of the box fails when stops are closer than the discs are wide:** here the rings of different
+  colors cross, and the gradient goes anywhere. The editor leaves out a ring's points that are nearer another
+  stop; sizing the disc from the nearest stop needs no such rule, since the discs can't meet.
+- **With no discs the spline in tension is alone within 0.03** for scattered stops, and 0.06 on a grid.
+
+**Wider discs.** A stop's spread makes its disc wider: up to 40% of the way to the nearest stop, where two stops'
+discs are still a fifth of the way apart. With the ring's points 5% of that distance apart, 8 to 48 of them, and
+a second ring from 10%: a 20% disc is within 0.003 in every preset and a 40% disc within 0.014, whatever the
+tension, and in 360 random gradients of 2 to 6 stops within 0.015. A wider disc keeps more of the colors: about 113%
+at 20%, and 126% at 40%.
+
+**The corner.** A stop dragged across "Six stops" in 400 steps, past the others. The most the gradient changes
+from one step to the next is 0.017, and the most that change itself changes is 0.005, the same as with a nearest
+distance that changes smoothly (the power mean of the distances, with powers −8 and −4), and about the same as
+with one tension in the stops' scale (0.017 and 0.004). The corner doesn't show.
+
+The editor now sizes the discs this way when the tension is each stop's own: 5% of the way to the nearest stop, to
+40% with the stop's spread.
+
+- **What isn't known.** Why the solve doesn't fail. Whether 5% and 3 are the best pair, or only a good one. And
+  what a stop alone should do, which has no nearest: the editor falls back to the box.
 
 ## What it doesn't cover
 
 How it looks beside the others, which the editor is for. A disc held as a disc and not as a ring of points. Discs
-in the stops' scale, or each stop's own.
+in the stops' scale.
