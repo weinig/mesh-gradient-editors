@@ -3,13 +3,14 @@
 and a nearest distance that changes smoothly.
 
 Takes the presets from the freeform editor's source and runs in JavaScriptCore's shell, so it needs no browser:
-python3 prototypes/tension-spline/each.py
+python3 prototypes/tension-spline/each.py, or with --opacity all but the first, slow parts
 """
 
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -54,15 +55,16 @@ function nearest(S,i,p){
   return least*Math.pow(d.reduce((s,v)=>s+Math.pow(least/v,p),0),-1/p);}
 // The places and tensions: each stop's tension k over its nearest distance, and a ring of 8 around it, either
 // `ring` of the box's shorter side out or, with `share`, that share of its nearest distance.
+// With `floor` the tension is from no less than that distance, however near the nearest stop is.
 function setUp(S,C,o){
   const P=[],V=[],T=[];
-  S.forEach((q,i)=>{const d=nearest(S,i,o.power),tau=o.k/d,r=o.share?o.share*d:o.ring;
+  S.forEach((q,i)=>{const d=nearest(S,i,o.power),tau=o.tau||o.k/Math.max(d,o.floor||0),r=o.share?o.share*d:o.ring;
     P.push(q);V.push(C[i]);T.push(tau);
     // A disc that's a share of the nearest distance has its ring's points about 5% of that distance apart, 8 to 48
     // of them, and from 10% a second ring one step in, which holds the slope across the rim.
-    const count=o.share?Math.min(48,Math.max(8,Math.round(2*Math.PI*o.share/0.05))):8;
+    const count=o.count||(o.share?Math.min(48,Math.max(8,Math.round(2*Math.PI*o.share/0.05))):8);
     const rings=o.share>=0.1&&!o.single?[[r,0],[r*(1-2*Math.PI/count),0.5]]:[[r,0]];
-    if(r)for(const [reach,turn] of rings)for(let a=0;a<count;++a){const angle=2*Math.PI*(a+turn)/count;P.push([q[0]+reach*Math.cos(angle),q[1]+reach*Math.sin(angle)]);V.push(C[i]);T.push(tau);}});
+    if(r)for(const [reach,turn] of rings)for(let a=0;a<count;++a){const angle=2*Math.PI*(a+turn+(o.turn||0))/count;P.push([q[0]+reach*Math.cos(angle),q[1]+reach*Math.sin(angle)]);V.push(C[i]);T.push(tau);}});
   return {P,V,T};}
 function matrix(P,T){const n=P.length,A=[];
   for(let i=0;i<n;++i){A.push([]);for(let j=0;j<n;++j)A[i].push(tense(T[j]*Math.hypot(P[i][0]-P[j][0],P[i][1]-P[j][1])));A[i].push(1);}
@@ -89,6 +91,7 @@ const f=v=>v.toFixed(3);
 const box=p=>{const sh=Math.min(p.w,p.h),W=p.w/sh,H=p.h/sh;return {W,H,S:p.stops.map(s=>[s[0]*W,s[1]*H]),C:p.stops.map(s=>s[2])};};
 
 // 1. The presets, with the disc and the nearest distance each way.
+if(!ONLY_OPACITY){
 const WAYS=[
   ["3, disc 1% of the box",{k:3,ring:0.01}],["4, disc 1% of the box",{k:4,ring:0.01}],
   ["3, disc 2% of nearest",{k:3,share:0.02}],["3, disc 5% of nearest",{k:3,share:0.05}],["3, disc 10% of nearest",{k:3,share:0.1}],
@@ -109,6 +112,7 @@ for(const p of PRESETS){const {W,H,S,C}=box(p),base=spread(gradient(S,C,W,H,{k:3
   print([p.name,...WIDE.map(([,o])=>{const g=gradient(S,C,W,H,o,45,30);return g?f(past(C,g.out))+", "+Math.round(100*spread(g.out)/base)+"%":"failed";})].join(" | "));}
 print("");
 
+}
 // 2. Random stops: whether the solve fails, how badly conditioned it gets, and how far past the stops it goes.
 let seed=12345;const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
 function trial(kind,n){
@@ -121,11 +125,13 @@ function trial(kind,n){
     else if(kind==="on a grid")S.push([(i%5+.5)/5*W,(Math.floor(i/5)+.5)/5*H]);
     else if(kind==="pairs 0.001 apart"){if(i%2)S.push([S[i-1][0]+0.001,S[i-1][1]]);else S.push([rand()*W,rand()*H]);}
     C.push([rand(),rand(),rand()]);}
+  // Stops that share colors: each black or white, so every stop is at an end of the stops' range.
+  if(kind==="scattered, black or white"){for(let i=0;i<n;++i){S[i]=[rand()*W,rand()*H];const v=+(rand()<0.5);C[i]=[v,v,v];}}
   return {W,H,S,C};}
 print("Random stops, 200 of each kind with 2 to 24 stops, or for the 40% discs 60 with 2 to 6:");
 print("kind | tension, disc | solves failed | worst condition | worst smallest pivot over largest | off the stops | past the stops: median, 9 in 10, worst");
-for(const kind of ["scattered","clustered","on a line","nearly on a line","on a grid","pairs 0.001 apart"])
-  for(const [label,o] of [["3, 1% of the box",{k:3,ring:0.01}],["3, 5% of nearest",{k:3,share:0.05}],["4, 5% of nearest",{k:4,share:0.05}],["3, 40% of nearest",{k:3,share:0.4}],["3, points",{k:3}]]){
+for(const kind of (ONLY_OPACITY?["scattered, black or white"]:["scattered","scattered, black or white","clustered","on a line","nearly on a line","on a grid","pairs 0.001 apart"]))
+  for(const [label,o] of [["3, 1% of the box",{k:3,ring:0.01}],["3, 5% of nearest",{k:3,share:0.05}],["4, 5% of nearest",{k:4,share:0.05}],["6, 5% of nearest",{k:6,share:0.05}],["3, 40% of nearest",{k:3,share:0.4}],["3, points",{k:3}]]){
     seed=12345;let failed=0,cond=0,piv=Infinity,off=0;const pasts=[];
     // The wide discs have up to 96 places a stop, so fewer of them: 60, with 2 to 6 stops.
     const wide=o.share>0.1;
@@ -143,6 +149,7 @@ print("");
 
 // 3. A stop dragged across the box past the others: how much the gradient changes for a step of 0.002, with the
 // nearest distance as it is and smooth.
+if(!ONLY_OPACITY){
 print("A stop dragged across \"Six stops\" in 400 steps: the most the gradient changes in a step, and the most that change changes from one step to the next");
 {const p=PRESETS.find(q=>q.name==="Six stops"),{W,H,S,C}=box(p);
   for(const [label,o] of [["nearest, 3, disc 5%",{k:3,share:0.05}],["smooth 8",{k:3,share:0.05,power:8}],["smooth 4",{k:3,share:0.05,power:4}],["stops' scale 4, disc 1% of the box",null]]){
@@ -160,10 +167,112 @@ print("A stop dragged across \"Six stops\" in 400 steps: the most the gradient c
         stepBefore=step;}
       before=g;}
     print([label,most.toFixed(4),jerk.toFixed(4)].join(" | "));}}
+}
+// 3b. Which disc and which tension, for the hardest kind: 200 gradients of scattered stops, each black or white.
+// Past the stops, 9 in 10 and worst, and the colors kept against the same disc at 4.
+print("Scattered stops, each black or white: disc | at a tension of 3, 4, 5, 6, 8: past 9 in 10, worst, colors kept");
+{const run=o=>{seed=777;const pasts=[];let kept=0;
+    for(let t=0;t<200;++t){const n=2+Math.floor(rand()*(o.share>=0.1?9:23)),{W,H,S,C}=trial("scattered, black or white",n),g=gradient(S,C,W,H,o,24,16);pasts.push(past(C,g.out));kept+=spread(g.out)/200;}
+    pasts.sort((a,b)=>a-b);return {nine:pasts[180],worst:pasts[199],kept};};
+  for(const share of [0.02,0.05,0.1]){const base=run({k:4,share}).kept,cells=[];
+    for(const k of [3,4,5,6,8]){const r=run({k,share});cells.push(f(r.nine)+", "+f(r.worst)+", "+Math.round(100*r.kept/base)+"%");}
+    print([Math.round(100*share)+"% of nearest"+(share>=0.1?", 2 to 10 stops":""),...cells].join(" | "));}}
+print("");
+// 4. "Opacity": three opaque stops and two transparent ones, blended premultiplied. A color past the stops' is
+// what's left after dividing by alpha, so where alpha is small a little past in either is a lot past in the color.
+print("");
+print("\"Opacity\", premultiplied, disc 5% of nearest: tension | past in the premultiplied components and alpha | past in the color where alpha is 0.05 or more, 0.2 or more, 0.5 or more | the same times alpha, at its most");
+{const W=1.5,H=1,S=[[0.15,0.5],[0.5,0.2],[0.85,0.5],[0.5,0.8],[0.5,0.5]].map(([x,y])=>[x*W,y*H]);
+  const rgb=[[1,0,0.431],[0.227,0.525,1],[1,0.745,0.043]],alpha=[1,1,1,0,0];
+  // Three components at a time: the color's first two premultiplied and alpha, then its third.
+  const C1=S.map((_,i)=>i<3?[rgb[i][0],rgb[i][1],1]:[0,0,0]),C2=S.map((_,i)=>i<3?[rgb[i][2],0,0]:[0,0,0]);
+  for(const k of [2,3,4,6]){const o={k,share:0.05},a=gradient(S,C1,W,H,o,90,60).out,b=gradient(S,C2,W,H,o,90,60).out;
+    let pre=0;const worst=[0,0,0];let shown=0;
+    a.forEach((c,i)=>{const P=[c[0],c[1],b[i][0]],A=c[2];
+      pre=Math.max(pre,-A,A-1,...P.map(v=>-v),...P.map((v,j)=>v-Math.max(...rgb.map(r=>r[j]))));
+      [0.05,0.2,0.5].forEach((least,n)=>{if(A<least)return;for(let j=0;j<3;++j){const v=P[j]/A,lo=Math.min(...rgb.map(r=>r[j])),hi=Math.max(...rgb.map(r=>r[j])),over=Math.max(lo-v,v-hi,0);
+        worst[n]=Math.max(worst[n],over);if(!n)shown=Math.max(shown,over*A);}});});
+    print([k,f(pre),worst.map(f).join(", "),f(shown)].join(" | "));}}
+
+// 5. A disc with no ring: one term a stop, whose U is level out to the disc's rim and starts from there,
+// U(tension × (distance − radius)) past the rim and 0 inside. A ninth of the terms, and of the solve's rows.
+function flat(S,C,W,H,o,GX,GY){
+  const n=S.length,D=S.map((_,i)=>nearest(S,i,0)),T=D.map(d=>o.k/d),R=D.map(d=>o.share*d);
+  const U=(j,r)=>tense(T[j]*Math.max(r-R[j],0));
+  const A=[],B=C.map(c=>c.slice());
+  for(let i=0;i<n;++i){A.push([]);for(let j=0;j<n;++j)A[i].push(U(j,Math.hypot(S[i][0]-S[j][0],S[i][1]-S[j][1])));A[i].push(1);}
+  A.push(Array(n).fill(1).concat([0]));B.push([0,0,0]);
+  if(!solve(A,B,n+1))return null;
+  const out=[];
+  for(let i=0;i<GX;++i)for(let j=0;j<GY;++j){const x=(i+.5)/GX*W,y=(j+.5)/GY*H,c=B[n].slice();
+    for(let q=0;q<n;++q){const u=U(q,Math.hypot(x-S[q][0],y-S[q][1]));for(let k=0;k<3;++k)c[k]+=u*B[q][k];}
+    out.push(c);}
+  return out;}
+print("");
+print("A disc with no ring, against the ring of 8: past the stops' components, and the colors kept against the ring's");
+print("preset | ring, 5% at 4 | no ring: 5% at 4 | 5% at 6 | 10% at 4 | 10% at 6 | 20% at 6 | 20% at 8");
+const FLATS=[[0.05,4],[0.05,6],[0.1,4],[0.1,6],[0.2,6],[0.2,8]];
+for(const p of PRESETS){const {W,H,S,C}=box(p),ring=gradient(S,C,W,H,{k:4,share:0.05},45,30).out,base=spread(ring);
+  print([p.name,f(past(C,ring)),...FLATS.map(([share,k])=>{const g=flat(S,C,W,H,{k,share},45,30);return g?f(past(C,g))+", "+Math.round(100*spread(g)/base)+"%":"failed";})].join(" | "));}
+print("");
+print("The same for 200 gradients of scattered stops, each black or white: past the stops in 9 of 10 and at worst, and solves failed");
+{const run=(fn,o)=>{seed=777;const pasts=[];let failed=0;
+    for(let t=0;t<200;++t){const n=2+Math.floor(rand()*23),{W,H,S,C}=trial("scattered, black or white",n),g=fn(S,C,W,H,o,24,16);if(!g){++failed;continue;}pasts.push(past(C,g.out||g));}
+    pasts.sort((a,b)=>a-b);return f(pasts[Math.floor(pasts.length*.9)])+", "+f(pasts[pasts.length-1])+", "+failed;};
+  print(["ring, 5% at 4",run(gradient,{k:4,share:0.05})].join(" | "));
+  for(const [share,k] of [[0,4],...FLATS])print(["no ring, "+Math.round(100*share)+"% at "+k,run(flat,{k,share})].join(" | "));}
+print("");
+// 6. How few points a ring can have: a 5% disc at 4 and at 5, with rings of 3 to 12.
+print("A ring of fewer points, 5% of nearest: points | at 4: black or white stops past in 9 of 10, at worst; the presets' worst | at 5: the same");
+{const run=o=>{seed=777;const pasts=[];
+    for(let t=0;t<200;++t){const n=2+Math.floor(rand()*23),{W,H,S,C}=trial("scattered, black or white",n);pasts.push(past(C,gradient(S,C,W,H,o,24,16).out));}
+    pasts.sort((a,b)=>a-b);let worst=0;for(const p of PRESETS){const {W,H,S,C}=box(p);worst=Math.max(worst,past(C,gradient(S,C,W,H,o,45,30).out));}
+    return f(pasts[180])+", "+f(pasts[199])+"; "+f(worst);};
+  for(const count of [3,4,5,6,8,12])print([count,run({k:4,share:0.05,count}),run({k:5,share:0.05,count})].join(" | "));}
+print("");
+print("How far a ring of fewer points is from a ring of 12, and from itself turned half a step, at 4: points | the presets' worst | black or white stops' worst");
+{const far=(a,b)=>{let m=0;a.forEach((c,i)=>c.forEach((v,k)=>{m=Math.max(m,Math.abs(v-b[i][k]));}));return m;};
+  for(const count of [3,4,5,6,8]){const worst=[0,0,0,0];
+    const each=(S,C,W,H,gx,gy,at)=>{const g=o=>gradient(S,C,W,H,{k:4,share:0.05,...o},gx,gy).out,few=g({count});
+      worst[at]=Math.max(worst[at],far(few,g({count:12})));worst[at+1]=Math.max(worst[at+1],far(few,g({count,turn:0.5})));};
+    for(const p of PRESETS){const {W,H,S,C}=box(p);each(S,C,W,H,45,30,0);}
+    seed=777;for(let t=0;t<100;++t){const n=2+Math.floor(rand()*23),{W,H,S,C}=trial("scattered, black or white",n);each(S,C,W,H,24,16,2);}
+    print([count,f(worst[0])+", "+f(worst[1]),f(worst[2])+", "+f(worst[3])].join(" | "));}}
+print("");
+// 7. The most any colors can go past: each stop's own share of the gradient, which is the gradient with that stop 1
+// and the rest 0, and the sum of those shares' sizes at a place. With components from 0 to 1 the gradient there
+// can be past them by half of what that sum is over 1, for the worst choice of colors, and by no more. It's 0
+// where the gradient is an average of the stops' colors. This is the Lebesgue function, and it leaves colors out.
+function shares(S,W,H,o,GX,GY){
+  let P,T,A,n;const m=S.length,owner=[];
+  if(o.thin){P=S;n=m;A=[];const U=r=>r?r*r*Math.log(r):0;
+    for(let i=0;i<n;++i){A.push([]);for(let j=0;j<n;++j)A[i].push(U(Math.hypot(P[i][0]-P[j][0],P[i][1]-P[j][1])));A[i].push(1,P[i][0],P[i][1]);owner.push(i);}
+    for(let e=0;e<3;++e)A.push(P.map(q=>e?q[e-1]:1).concat([0,0,0]));}
+  else{const set=setUp(S,S.map((_,i)=>i),o);P=set.P;T=set.T;n=P.length;A=matrix(P,T);owner.push(...set.V);}
+  const extra=A.length-n,B=A.map((_,i)=>Array.from({length:m},(_,j)=>+(i<n&&owner[i]===j)));
+  if(!solve(A,B,n+extra))return null;
+  let most=0,sum=0;
+  for(let i=0;i<GX;++i)for(let j=0;j<GY;++j){const x=(i+.5)/GX*W,y=(j+.5)/GY*H,c=B[n].slice();
+    if(o.thin)for(let k=0;k<m;++k)c[k]+=B[n+1][k]*x+B[n+2][k]*y;
+    for(let q=0;q<n;++q){const r=Math.hypot(x-P[q][0],y-P[q][1]),u=o.thin?(r?r*r*Math.log(r):0):tense(T[q]*r);if(!u)continue;const row=B[q];for(let k=0;k<m;++k)c[k]+=u*row[k];}
+    const over=(c.reduce((t,v)=>t+Math.abs(v),0)-1)/2;most=Math.max(most,over);sum+=over/(GX*GY);}
+  return {most,mean:sum};}
+const scaleOf=S=>{const c=[0,1].map(k=>S.reduce((t,q)=>t+q[k],0)/S.length);return Math.max(...S.map(q=>Math.hypot(q[0]-c[0],q[1]-c[1])));};
+const KINDS=[["thin plate spline",S=>({thin:true})],["one tension, 4 in the stops' scale, disc 1% of the box",S=>({tau:4/scaleOf(S),ring:0.01})],
+  ["each stop's own, 4, points",S=>({k:4})],["3, disc 5%",S=>({k:3,share:0.05,count:6})],["4, disc 5%",S=>({k:4,share:0.05,count:6})],["5, disc 5%",S=>({k:5,share:0.05,count:6})],["8, disc 5%",S=>({k:8,share:0.05,count:6})]];
+print("The most any colors from 0 to 1 can be past them, and that averaged over the box:");
+print(["preset",...KINDS.map(k=>k[0])].join(" | "));
+for(const p of PRESETS){const {W,H,S}=box(p);
+  print([p.name,...KINDS.map(([,o])=>{const r=shares(S,W,H,o(S),45,30);return r?f(r.most)+", "+f(r.mean):"no solve";})].join(" | "));}
+print("");
+print("The same for 200 gradients of 3 to 24 scattered stops: the most, in 1 of 2, 9 of 10 and at worst");
+for(const [label,o] of KINDS){seed=4242;const all=[];
+  for(let t=0;t<200;++t){const n=3+Math.floor(rand()*22),{W,H,S}=trial("scattered",n),r=shares(S,W,H,o(S),24,16);if(r)all.push(r.most);}
+  all.sort((a,b)=>a-b);print([label,[all[all.length>>1],all[Math.floor(all.length*.9)],all[all.length-1]].map(f).join(", "),all.length+" solved"].join(" | "));}
 """
 
 with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as script:
-    script.write("const PRESETS = " + json.dumps(presets) + ";\n" + MEASURE)
+    script.write(f"const ONLY_OPACITY = {json.dumps('--opacity' in sys.argv)};\n" + "const PRESETS = " + json.dumps(presets) + ";\n" + MEASURE)
 try:
     print(subprocess.run([jsc, script.name], capture_output=True, text=True, check=True).stdout, end="")
 finally:

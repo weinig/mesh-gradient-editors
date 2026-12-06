@@ -16,12 +16,13 @@
                 </select>
                 <span class="note">in the series' table</span>
             </div>
-            <div id="limitRow" class="row" title="What's done where the thin plate spline or the biharmonic series goes past the stops' colors. Left as it is: nothing, and the colors are clipped or gamut mapped to draw them. Clamped: each of the color's components, in the space it's interpolated in, is held to the range of the stops' own, which leaves a level patch with a crease around it. Eased in: the same, but each component bends as it nears the end of its range so that it gets there level, with no crease; what's near the end is moved toward it, over at most a quarter of the range and never as far as the next stop's component, so every stop keeps its color. Neither changes a color that's well inside the stops' range, and neither is part of the models: they're what a rule on top of them would do.">
+            <div id="limitRow" class="row" title="What's done where the thin plate spline or the biharmonic series goes past the stops' colors. Left as it is: nothing, and the colors are clipped or gamut mapped to draw them. Clamped: each of the color's components, in the space it's interpolated in, is held to the range of the stops' own, which leaves a level patch with a crease around it. Eased in: the same, but each component bends as it nears the end of its range so that it gets there level, with no crease; what's near the end is moved toward it, over at most a quarter of the range and never as far as the next stop's component, so every stop keeps its color. Neither changes a color that's well inside the stops' range, and neither is part of the models: they're what a rule on top of them would do. Solved within, for the series alone: the stops' range is part of the problem, so the sheet is the one that bends least among those that never leave it. It lies level where it meets the range and leaves it smoothly, a stop added where the gradient already has its color changes nothing, and two stops brought together become one. It has no formula: it takes hundreds of steps, a few at a time, and the box is drawn again as it settles. The spline is left as it is.">
                 <label for="limit">Past the stops</label>
                 <select id="limit">
                     <option value="none">Left as it is</option>
                     <option value="clamp">Clamped</option>
                     <option value="ease">Eased in</option>
+                    <option value="within">Solved within</option>
                 </select>
                 <span class="note">for the spline and the series</span>
             </div>
@@ -41,6 +42,7 @@
                     <option>2</option>
                     <option>3</option>
                     <option>4</option>
+                    <option>5</option>
                     <option>6</option>
                     <option>8</option>
                     <option>12</option>

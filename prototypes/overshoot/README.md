@@ -372,11 +372,18 @@ stop. The same measurement, in oklab, with discs:
 | Stops just outside the box | 0.149, 41%, 239% | 0.001, 0%, 190% | 0.001, 0%, 183% | 0.001, 0%, 177% | 0.001, 0%, 166% |
 | Thin box | 0.319, 62%, 186% | 0.001, 0%, 129% | 0.001, 0%, 126% | 0.001, 0%, 123% | 0.001, 0%, 117% |
 | Missing components | 0.237, 74%, 259% | 0.001, 39%, 183% | 0.001, 32%, 177% | 0.001, 31%, 171% | 0.002, 23%, 161% |
+| Black and white stops | 0.692, 35%, 213% | 0.024, 11%, 165% | 0.003, 0%, 157% | 0.003, 0%, 150% | 0.003, 0%, 139% |
 | Finch et al., Figure 8: two points make a ramp | 0.323, 16%, 381% | 0.001, 0%, 209% | 0.001, 0%, 191% | 0.001, 0%, 179% | 0.002, 0%, 161% |
 
-- **At 3 it's within 0.002 in every preset but "Opacity"**, at 0.049, which at 4 is 0.006. "Two stops close
+- **At 3 it's within 0.002 in every preset but "Opacity"**, at 0.049, which at 4 is 0.006. That one is its two
+  transparent stops side by side, made larger by dividing by alpha; `../tension-spline` has it, and finds that
+  stops sharing the colors at the ends of their range want more than these presets' 3: at 5, no colors at all can
+  put it more than 0.004 past them. "Two stops close
   together" is 0.002 where one tension in the stops' scale left 0.026 at 4, and "Spread" 0.001 where it left 0.085:
   discs sized from the nearest stop can't overlap.
+- **"Black and white stops" was added for this,** and is in no table above: eight stops, each at an end of the
+  stops' range. With discs and one tension in the stops' scale it's 0.065 past at 3, 0.030 at 4 and 0.004 at 6;
+  with each stop's own, 0.003 from 3 on.
 - **It keeps the colors as well:** at 3, as much as a tension of 4 in the stops' scale or more, to within 2%, in
   every preset but "Two stops close together", whose 336% there was the overshoot.
 - **"A color wheel" and "Missing components" are still partly outside sRGB,** 49% and 32% at 3, without being
@@ -390,6 +397,9 @@ here weighs that against the overshoot.
 
 Limits that aren't component by component: gamut mapping in place of clamping, or a limit on the color as it's
 drawn. And limiting the biharmonic grid, which has no setting for it.
+
+The range as part of the problem and not a rule on top of it: `../obstacle` has that, and the editor's Past the
+stops has it as Solved within, for the series.
 
 A disc held as a disc, not as a ring of points: a pull spread around its rim, as `../lines` tried for a line. And
 how the tensioned series looks beside the others, which the numbers here only stand in for.

@@ -66,6 +66,17 @@ const PRESETS = [
         },
     },
     {
+        name: "Black and white stops",
+        note: "Eight stops, each black or white, so every one is at an end of the stops' range and anything past a stop shows. With discs and one tension of 4 in the stops' scale the spline is still past them, between two stops of one color with one of the other beside them; with Tension in set to Each stop's nearest stop it's all but within them.",
+        state: {
+            width: 600, height: 400,
+            stops: [
+                stop(0.12, 0.2, "#000000"), stop(0.38, 0.3, "#000000"), stop(0.6, 0.15, "#ffffff"), stop(0.88, 0.3, "#ffffff"),
+                stop(0.2, 0.75, "#ffffff"), stop(0.45, 0.62, "#ffffff"), stop(0.68, 0.7, "#000000"), stop(0.85, 0.85, "#ffffff"),
+            ],
+        },
+    },
+    {
         name: "Stops on a line",
         note: "Every stop is on one line, so nothing says how the colors should tilt across it. The thin plate spline doesn't tilt them at all: it's the same on both sides of the line. The grid models are too, but for the box's edges, which aren't.",
         state: {
@@ -253,6 +264,7 @@ function acceptsState(data) {
     if (!SPLINE_DRAWINGS.includes(data.splineDrawing))
         data.splineDrawing = "pixel";
     data.normalization = !!data.normalization;
+    data.reach = !!data.reach;
     if (!LIMITS.includes(data.limit))
         data.limit = "none";
     if (!SERIES_STOPS.includes(data.seriesStops))
@@ -280,6 +292,7 @@ function presetState(index) {
         stopSize: state?.stopSize ?? "disc",
         splineDrawing: state?.splineDrawing ?? "pixel",
         normalization: state?.normalization ?? false,
+        reach: state?.reach ?? false,
         limit: state?.limit ?? "none",
         seriesStops: state?.seriesStops ?? "point",
         tension: state?.tension ?? 0,
@@ -575,7 +588,7 @@ function splineColor(spline, p) {
 
 // What's done with a color past the stops' colors, in the thin plate spline's box and the biharmonic series': nothing;
 // each component clamped to the range of the stops' own; or eased into it.
-const LIMITS = ["none", "clamp", "ease"];
+const LIMITS = ["none", "clamp", "ease", "within"];
 
 // How much of a component's range easing can bend, at each end of it.
 const EASE_SHARE = 0.25;
@@ -851,7 +864,7 @@ function seriesSummed(alpha, t) {
 // λ². τ is one over a length, here in the box's shorter side: nearer a stop than that length the sheet is as stiff as
 // before, so a stop still holds it at a point, and further away it's the harmonic model's skin, which can't go past
 // what holds it. 0 is no tension. Each of these is τ times the box's shorter side.
-const SERIES_TENSIONS = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 64];
+const SERIES_TENSIONS = [0, 1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 64];
 
 // What the tension's length is measured in: the box's shorter side, or the stops' own scale, which is how far the
 // farthest stop is from their center, the length the thin plate spline is fit in. In the stops' scale the same
@@ -953,8 +966,8 @@ function seriesBox() {
 //
 // With each stop's tension its own, its disc is sized from its nearest stop too: 5% of the way there, and with its
 // spread up to 40%, where two stops' discs are still a fifth of the way apart, so none overlap and none is left
-// out. The ring's points are then 5% of that distance apart and the second ring is from 10%. Nothing about the
-// gradient is then measured in the box.
+// out. The ring's points are then 5% of that distance apart, 6 at the least, which is within 0.001 of any more,
+// and the second ring is from 10%. Nothing about the gradient is then measured in the box.
 const SERIES_STOPS = ["point", "disc"];
 const NEAREST_DISC = 0.05, NEAREST_FULL_SPREAD = 0.4, NEAREST_SECOND_RING = 0.1;
 // How far a stop is from its nearest other stop, in units of the box's shorter side, leaving out any at its own
@@ -978,7 +991,7 @@ function seriesRadius(stop) {
     const from = discsFrom(state.stops.indexOf(stop));
     return from ? from * (NEAREST_DISC + (NEAREST_FULL_SPREAD - NEAREST_DISC) * stop.spread / 100) : STOP_RADIUS + (FULL_SPREAD - STOP_RADIUS) * stop.spread / 100;
 }
-const ringCount = (radius, apart = 0.015) => clamp(Math.round(2 * Math.PI * radius / apart), 8, 48);
+const ringCount = (radius, apart = 0.015, least = 8) => clamp(Math.round(2 * Math.PI * radius / apart), least, 48);
 const SECOND_RING = 0.03;
 
 // The places of a stop's ring, in units of the box's shorter side from the box's corner: none unless stops hold discs.
@@ -988,7 +1001,7 @@ function ringPlaces(i) {
     const center = [stop.p[0] * sx, stop.p[1] * sy];
     const radius = seriesRadius(stop);
     const from = discsFrom(i);
-    const count = radius ? ringCount(radius, from ? NEAREST_DISC * from : undefined) : 0;
+    const count = radius ? ringCount(radius, from ? NEAREST_DISC * from : undefined, from ? 6 : 8) : 0;
     const second = from ? radius >= NEAREST_SECOND_RING * from * (1 - 1e-9) : radius >= SECOND_RING;
     const rings = second ? [[radius, 0], [radius * (1 - 2 * Math.PI / count), 0.5]] : [[radius, 0]];
     const places = [];
@@ -1129,7 +1142,8 @@ function currentSeries() {
         const series = fitSeries(stopColors());
         fittedSeries = { key, series, table: seriesTable(series, state.cosines) };
     }
-    return fittedSeries;
+    // Solved within the stops' colors, the table is the bounded one, as far as it has got.
+    return solvesWithin() ? { ...fittedSeries, table: withinSeries(fittedSeries.series, stopColors(), false).table } : fittedSeries;
 }
 
 // A point of the gradient box, 0 to 1 across and down it, in the series' box, 0 to 1 across and down that.
@@ -1141,6 +1155,200 @@ function seriesFraction(p) {
 
 // The series' color at a point of the gradient box: premultiplied, in the interpolation space.
 const seriesColorAt = p => tableColor(currentSeries().table, state.cosines, state.cosines, seriesFraction(p));
+
+
+// MARK: - The series solved within the stops' colors
+
+// The sheet that bends least among those that have each stop's color and, at the table's samples, are nowhere past
+// the stops' range in any component: the series' problem with a floor and a ceiling, where Clamped cuts the series
+// off after it's solved. It's no longer a sum of pulls at the stops, but in a box with mirrored edges it's still a
+// table of cosines, so the series' renderer draws it as it is.
+//
+// It's found by the alternating direction method of multipliers. One copy of the gradient is a table, free to go
+// past the range but pulled toward the other copy; the other is the first cut off to the range; a running
+// correction draws the two together. The table's step is a division for each cosine and a small solve for the
+// stops, as the series' own fit is, and the other's is a clamp for each sample. It takes hundreds of steps, so it's
+// taken a few milliseconds at a time, from where it had got to, and the box is drawn again until it settles.
+const solvesWithin = () => state.limit === "within" && state.models.includes("series") && state.stops.length > 0;
+const WITHIN_PULL = 100, WITHIN_RELAXED = 1.6, WITHIN_SETTLED = 1e-5, WITHIN_MOST_STEPS = 6000, WITHIN_BUDGET = 8, WITHIN_MOST_SAMPLES = 32;
+let within = null;
+
+// Samples to a table's cosines and back, for one component: N samples each way at (i + 1/2) / N.
+function withinForward({ N, cos, ee }, samples) {
+    const half = new Float64Array(N * N), out = new Float64Array(N * N);
+    for (let m = 0; m < N; ++m) {
+        const wave = cos[m];
+        for (let j = 0; j < N; ++j) {
+            let sum = 0;
+            for (let i = 0; i < N; ++i)
+                sum += wave[i] * samples[i * N + j];
+            half[m * N + j] = sum;
+        }
+    }
+    for (let m = 0; m < N; ++m) {
+        for (let n = 0; n < N; ++n) {
+            const wave = cos[n];
+            let sum = 0;
+            for (let j = 0; j < N; ++j)
+                sum += wave[j] * half[m * N + j];
+            out[m * N + n] = sum * ee[m * N + n] / (N * N);
+        }
+    }
+    return out;
+}
+function withinInverse({ N, cos }, table) {
+    const half = new Float64Array(N * N), out = new Float64Array(N * N);
+    for (let m = 0; m < N; ++m) {
+        for (let j = 0; j < N; ++j) {
+            let sum = 0;
+            for (let n = 0; n < N; ++n)
+                sum += table[m * N + n] * cos[n][j];
+            half[m * N + j] = sum;
+        }
+    }
+    for (let i = 0; i < N; ++i) {
+        for (let j = 0; j < N; ++j) {
+            let sum = 0;
+            for (let m = 0; m < N; ++m)
+                sum += half[m * N + j] * cos[m][i];
+            out[i * N + j] = sum;
+        }
+    }
+    return out;
+}
+
+// What the steps need for the stops as they are: the cosines at the samples, each cosine's stiffness, each place's
+// cosines at the place, and the places' small matrix, factored.
+function withinSetUp(series, N) {
+    const [width, height] = series.size, tension = series.tension ?? 0, count = series.places.length;
+    const cos = Array.from({ length: N }, (_, m) => Float64Array.from({ length: N }, (_, i) => Math.cos(m * Math.PI * (i + 0.5) / N)));
+    const ee = new Float64Array(N * N), stiff = new Float64Array(N * N);
+    // The pull is a number of its own: it's scaled so that the same number does for any box.
+    const pull = WITHIN_PULL * N * N * width * height / Math.min(width, height) ** 4;
+    for (let m = 0; m < N; ++m) {
+        for (let n = 0; n < N; ++n) {
+            const lambda = (m * Math.PI / width) ** 2 + (n * Math.PI / height) ** 2;
+            ee[m * N + n] = (m ? 2 : 1) * (n ? 2 : 1);
+            stiff[m * N + n] = lambda * (lambda + tension * tension) * width * height + pull;
+        }
+    }
+    const at = series.places.map(([x, y]) => {
+        const waves = new Float64Array(N * N);
+        for (let m = 0; m < N; ++m) {
+            const across = Math.cos(m * Math.PI * x / width);
+            for (let n = 0; n < N; ++n)
+                waves[m * N + n] = across * Math.cos(n * Math.PI * y / height);
+        }
+        return waves;
+    });
+    // What a unit of each place's multiplier adds to the table.
+    const adds = at.map(waves => waves.map((wave, c) => ee[c] * wave / stiff[c]));
+    // Cholesky's factor of the places' matrix, the sum over the cosines of a place's waves times another's adds.
+    const factor = new Float64Array(count * count);
+    for (let j = 0; j < count; ++j) {
+        for (let k = 0; k <= j; ++k) {
+            let sum = 0;
+            for (let c = 0; c < N * N; ++c)
+                sum += at[j][c] * adds[k][c];
+            for (let i = 0; i < k; ++i)
+                sum -= factor[j * count + i] * factor[k * count + i];
+            factor[j * count + k] = j === k ? Math.sqrt(Math.max(sum, 1e-300)) : sum / factor[k * count + k];
+        }
+    }
+    return { N, cos, ee, stiff, pull, at, adds, factor, count };
+}
+
+// One component's table: the samples it's pulled toward, through the places' values.
+function withinTable(setUp, toward, values) {
+    const { N, stiff, pull, at, adds, factor, count } = setUp;
+    const table = withinForward(setUp, toward);
+    for (let c = 0; c < N * N; ++c)
+        table[c] *= pull / stiff[c];
+    const multipliers = values.map((value, j) => {
+        let sum = 0;
+        for (let c = 0; c < N * N; ++c)
+            sum += table[c] * at[j][c];
+        return value - sum;
+    });
+    for (let j = 0; j < count; ++j) {
+        for (let i = 0; i < j; ++i)
+            multipliers[j] -= factor[j * count + i] * multipliers[i];
+        multipliers[j] /= factor[j * count + j];
+    }
+    for (let j = count - 1; j >= 0; --j) {
+        for (let i = j + 1; i < count; ++i)
+            multipliers[j] -= factor[i * count + j] * multipliers[i];
+        multipliers[j] /= factor[j * count + j];
+    }
+    for (let j = 0; j < count; ++j) {
+        const add = adds[j], by = multipliers[j];
+        for (let c = 0; c < N * N; ++c)
+            table[c] += by * add[c];
+    }
+    return table;
+}
+
+// The bounded series for the stops as they are, as far as it has got: its table, how many steps it has taken and
+// whether it has settled. With `advance` it first takes steps for a few milliseconds. When the stops change it goes
+// on from the two copies it had, which are near the new ones if the change was small.
+function withinSeries(series, colors, advance) {
+    // At most 32 samples each way, whatever the table's size: a step is a few thousand sums of that many terms for
+    // each component, and the table's further cosines stay 0.
+    const N = Math.min(state.cosines, WITHIN_MOST_SAMPLES);
+    const key = JSON.stringify([series.places, series.size, series.tension, N, state.cosines, series.stops.map(stop => colors[stop])]);
+    if (within?.key !== key) {
+        const setUp = withinSetUp(series, N);
+        const limits = [0, 1, 2, 3].map(k => [Math.min(...colors.map(color => color[k])), Math.max(...colors.map(color => color[k]))]);
+        const values = [0, 1, 2, 3].map(k => series.stops.map(stop => colors[stop][k]));
+        // A start: what it had, or the series itself cut off to the range.
+        let cut = within?.N === N ? within.cut : null, correction = within?.N === N ? within.correction : null;
+        if (!cut) {
+            const free = seriesTable(series, N);
+            cut = [0, 1, 2, 3].map(k => withinInverse(setUp, Float64Array.from({ length: N * N }, (_, c) => free[c * 4 + k])));
+            correction = [0, 1, 2, 3].map(() => new Float64Array(N * N));
+        }
+        cut.forEach((samples, k) => samples.forEach((v, c) => samples[c] = clamp(v, ...limits[k])));
+        within = { key, N, setUp, limits, values, cut, correction, cosines: state.cosines, table: new Float32Array(state.cosines * state.cosines * 4), steps: 0, settled: false, revision: (within?.revision ?? 0) + 1 };
+        withinStep();
+    }
+    if (advance && !within.settled) {
+        const start = performance.now();
+        do
+            withinStep();
+        while (!within.settled && performance.now() - start < WITHIN_BUDGET);
+        ++within.revision;
+    }
+    return within;
+}
+
+// One step, for every component: the table from the cut-off copy less the correction, then the cut-off copy from
+// the table plus the correction, then the correction by how far the two are apart.
+function withinStep() {
+    const { N, setUp, limits, values, cut, correction, table, cosines: size } = within;
+    let most = 0;
+    for (let k = 0; k < 4; ++k) {
+        const [low, high] = limits[k], z = cut[k], y = correction[k];
+        // A component every stop has alike is that everywhere.
+        if (high - low < 1e-12) {
+            table[k] = low;
+            continue;
+        }
+        const toward = new Float64Array(N * N);
+        for (let c = 0; c < N * N; ++c)
+            toward[c] = z[c] - y[c];
+        const cosines = withinTable(setUp, toward, values[k]), samples = withinInverse(setUp, cosines);
+        for (let c = 0; c < N * N; ++c) {
+            const relaxed = WITHIN_RELAXED * samples[c] + (1 - WITHIN_RELAXED) * z[c], next = clamp(relaxed + y[c], low, high);
+            most = Math.max(most, Math.abs(next - z[c]), Math.abs(samples[c] - next));
+            y[c] += relaxed - next;
+            z[c] = next;
+            table[((c / N | 0) * size + c % N) * 4 + k] = cosines[c];
+        }
+    }
+    ++within.steps;
+    within.apart = most;
+    within.settled = most < WITHIN_SETTLED || within.steps >= WITHIN_MOST_STEPS;
+}
 
 // How many cosines each way a table can have, and the tables there are to choose from.
 const SERIES_MOST = 64;
@@ -1282,7 +1490,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
             new Float32Array(uniforms, 0, 4).set(gradient.seriesGrid);
             new Uint32Array(uniforms, 16, 4).set([cosines, cut, balanced ? 1 : 0, 0]);
             device.queue.writeBuffer(this.seriesUniforms, 0, uniforms);
-            this.tableBuffer = this.storageBuffer(this.tableBuffer, seriesTable(gradient.series, cosines));
+            this.tableBuffer = this.storageBuffer(this.tableBuffer, gradient.series.table ?? seriesTable(gradient.series, cosines));
             for (let index = 0; index < levels.length; index++) {
                 const level = levels[index];
                 // What the stops hold, for the visualizations: the texel each is in.
@@ -1561,7 +1769,15 @@ function rendererSeries(colors, scalar) {
     const series = fitSeries(colors);
     if (scalar)
         return state.view === "pull" ? pullSeries(series) : { ...series, cosines: state.cosines, cut: state.cosines };
-    return viewSeries(series);
+    const shown = viewSeries(series);
+    // Solved within the stops' colors: the bounded table, a step further each time it's asked for until it settles.
+    // The table isn't part of what's compared to tell whether the gradient changed; its revision is.
+    if (solvesWithin() && state.view !== "seriesTerm") {
+        const bounded = withinSeries(series, colors, true);
+        shown.revision = bounded.revision;
+        Object.defineProperty(shown, "table", { value: bounded.table.slice(), enumerable: false });
+    }
+    return shown;
 }
 
 // Where the series has a stop, 0 to 1 across and down the gradient box: where it is, or if that's outside the
@@ -1597,7 +1813,7 @@ function gradientData(model, influence = false) {
     const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
     const perPixel = !influence && state.splineDrawing === "pixel";
     // The whole gradient is kept to the stops' colors, if it's kept at all: not a part of it, nor one number.
-    const limit = !influence && state.limit !== "none" && colors.length && !PART_VIEWS.includes(state.view) ? stopLimits(colors) : null;
+    const limit = !influence && (state.limit === "clamp" || state.limit === "ease") && colors.length && !PART_VIEWS.includes(state.view) ? stopLimits(colors) : null;
     return {
         space: influence ? spaceIndex("srgb-linear") : spaceIndex(state.space), resolution: solveResolution(), model,
         isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
@@ -1751,6 +1967,23 @@ function drawSplineParts(view, ctx, size) {
         ctx.stroke();
         drawLabel(ctx, "(0, 0)", middle[0], middle[1] + 16);
         drawLabel(ctx, "distance 1", middle[0], middle[1] - radius);
+    }
+    // In tension, the distance from each stop at which its plate gives way to a skin: 1 over its tension. With a
+    // tension for each stop, a line to the nearest stop, which sets it.
+    if (view.model === "spline" && state.reach && spline.tension) {
+        const own = spline.centers.map((center, i) => ({ center, i })).filter(({ i }) => !spline.rings[i]);
+        for (const { center, i } of own) {
+            const at = toPixels(center);
+            if (state.tensionIn === "nearest" && own.length > 1) {
+                const nearest = own.filter(other => other.i !== i).reduce((best, other) =>
+                    Math.hypot(other.center[0] - center[0], other.center[1] - center[1]) < Math.hypot(best.center[0] - center[0], best.center[1] - center[1]) ? other : best);
+                strokeTwice(ctx, () => {
+                    ctx.moveTo(...at);
+                    ctx.lineTo(...toPixels(nearest.center));
+                }, [2, 3]);
+            }
+            strokeTwice(ctx, () => ctx.arc(...at, radius / spline.tensions[i], 0, 2 * Math.PI), [6, 4]);
+        }
     }
     const center = spline.centers[spline.stops.indexOf(selection)];
     if (view.model === "spline" && center && (state.view === "term" || state.view === "basis")) {
@@ -2197,6 +2430,12 @@ function updateControls() {
             text += " In tension the linear part is a alone, and the tension is scaled with the stops.";
         $("normalizationNote").textContent = text;
     }
+    $("reach").checked = state.reach;
+    $("reachRow").hidden = !state.models.includes("spline") || !state.tension;
+    $("reachNote").textContent = "In tension a stop's term bends like a thin plate near the stop and spreads like a stretched skin far from it. The dashed circle around each stop is where one gives way to the other: 1 over its tension from the stop. "
+        + (state.tensionIn === "nearest"
+            ? `Each stop's tension is ${state.tension} over the distance to its nearest stop, the one the dotted line joins it to, so its circle is ${(100 / state.tension).toPrecision(2)}% of the way there. Bring two stops together and both circles shrink with them: the pair then colors less and less of the box, and the other stops' colors fill in.`
+            : "With one tension every stop's circle is the same size, however near its neighbors are.");
     updateStopList();
 
     const selected = selection !== null ? state.stops[selection] : null;
@@ -2355,6 +2594,10 @@ $("playCut").addEventListener("click", () => {
 });
 $("normalization").addEventListener("change", () => {
     state.normalization = $("normalization").checked;
+    changed();
+});
+$("reach").addEventListener("change", () => {
+    state.reach = $("reach").checked;
     changed();
 });
 $("edges").closest(".row").title += " Free: both at once, the bigger grid with nothing holding the surface at its sides, as Finch et al. have it. It takes in stops outside the box. The biharmonic series' edges are always mirrors: with Open or Free its box is the bigger one, and with Natural it's as with Mirrored.";
@@ -2603,10 +2846,15 @@ EXTRA.numbers = (view, readout) => {
     }
     if (view.renderer.gradient?.limit)
         text += state.limit === "ease" ? " Eased into the stops' colors, component by component." : " Clamped to the stops' colors, component by component.";
+    if (view.model === "series" && solvesWithin() && within)
+        text += ` Solved within the stops' colors, component by component, at ${within.N} by ${within.N} samples: ${within.steps} steps, ${within.settled ? (within.steps >= WITHIN_MOST_STEPS ? "and stopped there" : "and settled") : `still settling, its two copies ${within.apart.toFixed(4)} apart`}. Between samples the table can be a little past them.`;
     if (view.model === "spline" && state.stops.length)
         text += "\n\n" + coefficientsText(viewSpline(currentSpline()));
     if (view.model === "series" && state.stops.length)
         text += "\n\n" + seriesText();
+    const most = (view.model === "spline" || view.model === "series") && state.stops.length >= 2 && !view.renderer.gradient?.limit && !(view.model === "series" && solvesWithin()) ? mostPast(view.model) : null;
+    if (most !== null)
+        text += `\n\nWhatever the stops' colors were, it could be at most ${most < 0.0005 ? "0" : most.toFixed(3)} of their range past them in a component, anywhere in the box: half of what the sizes of the stops' shares add up to over 1, where that's most.`;
     if (view.model === "biharmonic")
         text += fromSeriesText(readout);
     return text;
@@ -2624,6 +2872,29 @@ function shareSplines() {
         fittedShares = { key, splines };
     }
     return fittedShares.splines;
+}
+
+// The furthest past the stops' colors a model can be for any colors they might have, as a share of a component's
+// range: half of what the sizes of the stops' shares add up to over 1, at its most over a grid of the box. A stop's
+// share is the gradient with that stop 1 and the rest 0, so a color is the stops' colors times their shares, and
+// the worst colors are 1 where a share is above 0 and 0 where it's below. It's 0 where the gradient is an average.
+let fittedMost = null;
+function mostPast(model) {
+    const shares = model === "spline" ? shareSplines() : shareTables();
+    if (fittedMost?.shares !== shares) {
+        const across = model === "spline" ? 48 : 30, down = model === "spline" ? 32 : 20;
+        let most = 0;
+        for (let i = 0; i < across; ++i) {
+            for (let j = 0; j < down; ++j) {
+                const p = [(i + 0.5) / across, (j + 0.5) / down];
+                const each = model === "spline" ? shares.flatMap(spline => splineColor(spline, p))
+                    : shares.flatMap(table => tableColor(table, state.cosines, state.cosines, seriesFraction(p)));
+                most = Math.max(most, (each.slice(0, state.stops.length).reduce((sum, share) => sum + Math.abs(share), 0) - 1) / 2);
+            }
+        }
+        fittedMost = { shares, most };
+    }
+    return fittedMost.most;
 }
 
 // Each stop's share of the series' color anywhere, as tables: the series fit to 1 at that stop and 0 at the others,

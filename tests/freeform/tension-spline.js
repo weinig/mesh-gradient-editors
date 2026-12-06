@@ -159,7 +159,7 @@ test("with each stop's nearest stop, a stop's tension is its own, and close stop
     t.below(Math.abs(spline.tensions[first] - 3 / (apart(0, 1) / spline.scale)), 1e-9, "the black stop's tension is 3 over its distance to the white one");
     t.below(Math.abs(spline.tensions[third] - 3 / (Math.min(apart(2, 0), apart(2, 1), apart(2, 3)) / spline.scale)), 1e-9, "and a gray one's over its distance to its nearest");
     t.above(spline.tensions[first], 2 * spline.tensions[third], "so the close ones are tighter");
-    t.equal(spline.tensions.filter((v, i) => spline.stops[i] === 0 && v === spline.tensions[first]).length, 9, "a stop's ring has its tension");
+    t.equal(spline.tensions.filter((v, i) => spline.stops[i] === 0 && v === spline.tensions[first]).length, 7, "a stop's ring has its tension");
     let miss = 0;
     state.stops.forEach((stop, i) => splineColor(spline, stop.p).forEach((v, k) => miss = Math.max(miss, Math.abs(v - colors[i][k]))));
     t.below(miss, 1e-8, "the worst miss at a stop");
@@ -185,7 +185,7 @@ test("with each stop's nearest stop, its disc is sized from it too, and the grad
     const [sx, sy] = boxScale();
     const nearest = i => Math.min(...state.stops.filter((_, j) => j !== i).map(other => Math.hypot((other.p[0] - state.stops[i].p[0]) * sx, (other.p[1] - state.stops[i].p[1]) * sy)));
     state.stops.forEach((stop, i) => t.below(Math.abs(seriesRadius(stop) - 0.05 * nearest(i)), 1e-12, `stop ${i}'s disc is 5% of the way to its nearest`));
-    t.equal(ringPlaces(0).length, 8, "a ring of 8");
+    t.equal(ringPlaces(0).length, 6, "a ring of 6");
     state.stops.forEach((_, i) => ringPlaces(i).forEach(place =>
         t.below(Math.abs(Math.hypot(place[0] - state.stops[i].p[0] * sx, place[1] - state.stops[i].p[1] * sy) - 0.05 * nearest(i)), 1e-12, "on the disc's rim")));
     // The same stops in a box twice as wide and half again as tall: the same colors at the same places.
@@ -226,5 +226,77 @@ test("with each stop's nearest stop, its disc is sized from it too, and the grad
     await sleep(300);
     const shared = currentSpline();
     t.ok(shared.tensions.every(v => Number.isFinite(v) && v > 0), "stops at one place leave every tension finite");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});
+
+test("stops that share the colors at the ends of their range are kept to them by each stop's own tension", async t => {
+    set("space", "srgb");
+    set("numbers", true);
+    await preset("Black and white stops");
+    set("seriesStops", "disc");
+    set("tension", 4);
+    const past = async tensionIn => {
+        set("tensionIn", tensionIn);
+        const { values } = await grab(SPLINE);
+        let most = 0;
+        for (let i = 0; i < values.length; ++i)
+            if (i % 4 < 3)
+                most = Math.max(most, -values[i], values[i] - 1);
+        return most;
+    };
+    const one = await past("stops"), own = await past("nearest");
+    t.above(one, 0.01, `with one tension of 4 in the stops' scale it's past black or white (${one.toFixed(4)})`);
+    t.below(own, 0.005, `with each stop's own it's all but within them (${own.toFixed(4)})`);
+    t.ok(SERIES_TENSIONS.includes(5), "5 is a tension");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});
+
+test("the numbers say the most any colors could be past the stops", async t => {
+    set("space", "srgb");
+    set("numbers", true);
+    await preset("Black and white stops");
+    set("seriesStops", "point");
+    set("tension", 0);
+    const thin = mostPast("spline");
+    t.above(thin, 0.5, `the thin plate spline could be far past them (${thin.toFixed(3)})`);
+    // The stops here are black or white, and the worst colors for a place are black or white too, so what the box
+    // is past them is under the most it could be, and at least a fair part of it.
+    const { values } = await grab(SPLINE);
+    let past = 0;
+    for (let i = 0; i < values.length; ++i)
+        if (i % 4 < 3)
+            past = Math.max(past, -values[i], values[i] - 1);
+    t.below(past, thin + 1e-3, `these colors are past by ${past.toFixed(3)}, which is no more`);
+    set("seriesStops", "disc");
+    set("tensionIn", "nearest");
+    set("tension", 3);
+    const three = mostPast("spline");
+    set("tension", 5);
+    const five = mostPast("spline");
+    t.below(five, 0.006, `with each stop's own tension of 5 and discs, next to nothing (${five.toFixed(4)})`);
+    t.above(three, 2 * five, `and at 3 more (${three.toFixed(4)})`);
+    await sleep(300);
+    t.ok(/Whatever the stops' colors were, it could be at most 0\.00\d of their range past them/.test(numbersText(views[SPLINE])), "the numbers say so");
+    t.ok(Number.isFinite(mostPast("series")), "and the series has one");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});
+
+test("how far each stop's tension lets it bend can be drawn, for the spline in tension", async t => {
+    await preset("Six stops");
+    set("tension", 0);
+    await sleep(100);
+    t.ok($("reachRow").hidden, "with no tension there's nothing to draw");
+    set("tensionIn", "nearest");
+    set("tension", 5);
+    set("reach", true);
+    await sleep(300);
+    t.ok(!$("reachRow").hidden && state.reach, "in tension it's offered, and on");
+    t.ok($("reachNote").textContent.includes("20% of the way there"), "its note says how far a tension of 5 reaches toward the nearest stop");
+    const spline = currentSpline();
+    const own = spline.tensions.filter((_, i) => !spline.rings[i]);
+    t.ok(own.every(tension => tension > 0) && new Set(own.map(tension => tension.toFixed(6))).size > 1, "each stop's circle is its own size");
+    set("tensionIn", "stops");
+    await sleep(300);
+    t.ok($("reachNote").textContent.includes("the same size"), "and with one tension, all one size");
     t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
 });
