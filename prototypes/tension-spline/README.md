@@ -152,7 +152,40 @@ And with the stops of three presets drawn in toward a corner of the box or its m
 
 The editor's Tension in setting has both.
 
+## A tension for each stop
+
+What "Two stops close together" wants is more tension where stops are close. So each stop is given its own: a
+number over the distance to its nearest stop, used in that stop's U, and its ring's. It's no longer one sheet's
+equation, only the same sum with a tension in each term, and the solve's matrix is no longer symmetric. With discs:
+how far past the stops' components, and the colors kept against a tension of 4 in the stops' scale.
+
+| Preset | Stops' scale: 4 | 6 | Nearest stop: 2 | 3 | 4 | 6 |
+|---|---|---|---|---|---|---|
+| Four stops | 0, 100% | 0, 90% | 0.020, 115% | 0.001, 107% | 0, 100% | 0, 91% |
+| Three stops | 0, 100% | 0, 90% | 0.032, 122% | 0.005, 114% | 0, 107% | 0, 98% |
+| Six stops | 0, 100% | 0, 94% | 0.021, 105% | 0.002, 101% | 0, 97% | 0, 91% |
+| Scattered sunset | 0.001, 100% | 0, 95% | 0.007, 102% | 0, 97% | 0, 93% | 0, 86% |
+| Two stops close together | 0.018, 100% | 0, 82% | 0, 60% | 0, 51% | 0, 45% | 0, 39% |
+| Stops on a line | 0.002, 100% | 0, 92% | 0.009, 105% | 0.001, 98% | 0, 92% | 0, 84% |
+| Stops in one corner | 0, 100% | 0.001, 90% | 0.015, 129% | 0, 116% | 0, 107% | 0, 96% |
+| Spread | 0, 100% | 0, 88% | 0.010, 121% | 0, 108% | 0, 99% | 0, 87% |
+| Stops just outside the box | 0.006, 100% | 0, 94% | 0.020, 103% | 0.003, 99% | 0, 94% | 0, 87% |
+| Thin box | 0.004, 100% | 0, 95% | 0.019, 102% | 0.003, 99% | 0, 96% | 0, 89% |
+| Finch et al., Figure 8: two points make a ramp | 0, 100% | 0, 89% | 0.002, 147% | 0, 133% | 0, 123% | 0, 109% |
+
+- **With 3 over the distance to the nearest stop, every preset is within 0.005,** and with 4 within 0.0005,
+  "Two stops close together" among them.
+- **And it keeps as much of the colors or more:** at 3 it's within 3% of a tension of 4 in the stops' scale, or
+  above it, in all but "Two stops close together", whose two near stops are tight spots, which is what stops their slope
+  from carrying across the box.
+- **It needs nothing but the stops.** No box, no scale, no number to choose: 3 or 4 could be fixed.
+- **What isn't known.** Whether the solve can fail, now that its matrix isn't symmetric: it didn't here. And how
+  it feels to drag a stop past another, when which stop is nearest changes: the tension changes without a jump,
+  but with a corner.
+
+The editor's Tension in has it as Each stop's nearest stop, for the spline.
+
 ## What it doesn't cover
 
-How it looks beside the others, which the editor is for. A disc held as a disc and not as a ring of points. A
-tension that's more where stops are close together. And discs in the stops' scale.
+How it looks beside the others, which the editor is for. A disc held as a disc and not as a ring of points. Discs
+in the stops' scale, or each stop's own.

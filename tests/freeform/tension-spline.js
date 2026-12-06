@@ -131,3 +131,44 @@ test("in the stops' scale, the spline in tension is the same for the same stops 
     await sleep(300);
     t.ok(!shown("tensionInRow"), "with no tension it's hidden");
 });
+
+test("with each stop's nearest stop, a stop's tension is its own, and close stops no longer overshoot", async t => {
+    set("space", "srgb");
+    set("numbers", true);
+    await preset("Two stops close together");
+    set("seriesStops", "disc");
+    set("tension", 3);
+    set("tensionIn", "stops");
+    const colors = stopColors();
+    const past = values => {
+        let most = 0;
+        for (let i = 0; i < values.length; ++i) {
+            const k = i % 4, own = colors.map(color => color[k]);
+            if (k < 3)
+                most = Math.max(most, Math.min(...own) - values[i], values[i] - Math.max(...own));
+        }
+        return most;
+    };
+    const inScale = past((await grab(SPLINE)).values);
+    set("tensionIn", "nearest");
+    const spline = currentSpline();
+    // The black and white stops are a tenth of the box's width apart, and the gray ones far from any.
+    const [sx, sy] = boxScale();
+    const apart = (a, b) => Math.hypot((state.stops[a].p[0] - state.stops[b].p[0]) * sx, (state.stops[a].p[1] - state.stops[b].p[1]) * sy);
+    const first = spline.stops.indexOf(0), third = spline.stops.indexOf(2);
+    t.below(Math.abs(spline.tensions[first] - 3 / (apart(0, 1) / spline.scale)), 1e-9, "the black stop's tension is 3 over its distance to the white one");
+    t.below(Math.abs(spline.tensions[third] - 3 / (Math.min(apart(2, 0), apart(2, 1), apart(2, 3)) / spline.scale)), 1e-9, "and a gray one's over its distance to its nearest");
+    t.above(spline.tensions[first], 2 * spline.tensions[third], "so the close ones are tighter");
+    t.equal(spline.tensions.filter((v, i) => spline.stops[i] === 0 && v === spline.tensions[first]).length, 9, "a stop's ring has its tension");
+    let miss = 0;
+    state.stops.forEach((stop, i) => splineColor(spline, stop.p).forEach((v, k) => miss = Math.max(miss, Math.abs(v - colors[i][k]))));
+    t.below(miss, 1e-8, "the worst miss at a stop");
+    const readout = await grab(SPLINE);
+    t.below(worstMiss(readout, (x, y) => splineColor(spline, [x, y])), 2e-3, "the box against the formula");
+    const own = past(readout.values);
+    t.below(own, 0.005, `how far past the stops' components (${inScale.toFixed(3)} in the stops' scale)`);
+    t.below(own, 0.5 * inScale, "against half of that");
+    t.ok(/over each stop's distance to its nearest stop/.test(coefficientsText(spline)), "the numbers say so");
+    t.ok(/freeform-gradient\(spline tension 3 nearest in /.test((state.models = ["spline"], cssText())), "and the CSS");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});

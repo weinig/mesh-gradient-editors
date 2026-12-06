@@ -118,6 +118,27 @@ for(const name of ["Six stops","Four stops","Scattered sunset"]){const p=PRESETS
     const sc=scaleOf(q),tau=leastPlane(q,true);
     print([name,share===1?"as it is":toward,share,sc.toFixed(2),tau,(tau*sc).toFixed(1)].join(" | "));}}
 print("");
+// Each stop with a tension of its own: k over the distance to its nearest stop, which its ring has too. It's no
+// longer one sheet's equation, and the solve's matrix isn't symmetric.
+function own(p,k,disc){
+  const sh=Math.min(p.w,p.h),W=p.w/sh,H=p.h/sh,P=[],C=[],T=[];
+  const S0=p.stops.map(s=>[s[0]*W,s[1]*H]);
+  S0.forEach((q,i)=>{const d=Math.min(...S0.filter((_,j)=>j!==i).map(o=>Math.hypot(q[0]-o[0],q[1]-o[1]))),tau=k/d;
+    P.push(q);C.push(p.stops[i][2]);T.push(tau);
+    if(disc)for(let a=0;a<8;++a){P.push([q[0]+0.01*Math.cos(a*Math.PI/4),q[1]+0.01*Math.sin(a*Math.PI/4)]);C.push(p.stops[i][2]);T.push(tau);}});
+  const n=P.length,A=[],B=[];
+  for(let i=0;i<n;++i){A.push([]);for(let j=0;j<n;++j)A[i].push(tense(T[j]*Math.hypot(P[i][0]-P[j][0],P[i][1]-P[j][1])));A[i].push(1);B.push(C[i].slice());}
+  A.push(Array(n).fill(1).concat([0]));B.push([0,0,0]);
+  const sol=solve(A,B,n+1),out=[];
+  for(let i=0;i<GX;++i)for(let j=0;j<GY;++j){const x=(i+.5)/GX*W,y=(j+.5)/GY*H,c=sol[n].slice();
+    for(let q=0;q<n;++q){const u=tense(T[q]*Math.hypot(x-P[q][0],y-P[q][1]));for(let k2=0;k2<3;++k2)c[k2]+=u*sol[q][k2];}
+    out.push(c);}
+  return out;}
+print("Discs: past the stops' components, and the colors kept against a tension of 4 in the stops' scale: 4 and 6 in the stops' scale, and 2, 3, 4 and 6 over each stop's distance to its nearest");
+for(const p of PRESETS){const sc=scaleOf(p),base=spread(plane(p,4/sc,true));
+  const cell=v=>f(past(p,v))+", "+Math.round(100*spread(v)/base)+"%";
+  print([p.name,cell(plane(p,4/sc,true)),cell(plane(p,6/sc,true)),cell(own(p,2,true)),cell(own(p,3,true)),cell(own(p,4,true)),cell(own(p,6,true))].join(" | "));}
+print("");
 print("Discs: the colors kept, against the series with no tension: the series at 12, and the plane at 4, 8 and 12");
 for(const p of PRESETS){const base=spread(series(p,0,true)),pc=v=>Math.round(100*spread(v)/base)+"%";
   print([p.name,pc(series(p,12,true)),pc(plane(p,4,true)),pc(plane(p,8,true)),pc(plane(p,12,true))].join(" | "));}
