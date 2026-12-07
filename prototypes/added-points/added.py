@@ -50,11 +50,14 @@ function bounded(S,vals,lo,hi,region,o){
   const around=[];
   if(o.near)S.forEach((s,i)=>{const d=nearest(S,i,0),group=[];for(let reach=d/4,turn=0;reach<2*h;reach*=2,turn+=0.5)for(let a=0;a<8;++a){const q=[s[0]+reach*Math.cos(Math.PI*(a+turn)/4),s[1]+reach*Math.sin(Math.PI*(a+turn)/4)];
     if(q[0]>x0&&q[0]<x1&&q[1]>y0&&q[1]<y1&&S.every(t=>Math.hypot(t[0]-q[0],t[1]-q[1])>reach/2)&&places.every(t=>Math.hypot(t[0]-q[0],t[1]-q[1])>reach/8)){group.push(places.length);places.push(q);}}around.push(group);});
+  // Or closing in on each stop, `o.core` rings of 8, each half as far out as the last, from half of a 32nd.
+  for(let j=1;j<=(o.core||0);++j)S.forEach(s=>{const reach=1/32/2**j,group=[];for(let a=0;a<8;++a){const q=[s[0]+reach*Math.cos(Math.PI*(a+j/2)/4),s[1]+reach*Math.sin(Math.PI*(a+j/2)/4)];
+    if(q[0]>x0&&q[0]<x1&&q[1]>y0&&q[1]<y1){group.push(places.length);places.push(q);}}around.push(group);});
   const all=places.length,node=c=>places[c];
   const column=p=>{const col=new Float64Array(all);for(let c=0;c<all;++c){const q=places[c];col[c]=K.at(Math.hypot(q[0]-p[0],q[1]-p[1]));}return col;};
   const fixed=S.map(column),held=new Map(),columns=new Map();
   // Nodes too near a stop to be centers of their own: the stop holds the sheet there.
-  const taken=new Uint8Array(all);for(let c=0;c<nx*ny;++c){const q=node(c);if(S.some(s=>Math.hypot(s[0]-q[0],s[1]-q[1])<h/2))taken[c]=1;}
+  const taken=new Uint8Array(all),beside=o.taken===false?1e-9:h/2;for(let c=0;c<nx*ny;++c){const q=node(c);if(S.some(s=>Math.hypot(s[0]-q[0],s[1]-q[1])<beside))taken[c]=1;}
   const result=(w,rounds,done)=>{const added=[...held.keys()].map(node),P=S.concat(added);
     return {P,w,K,added,rounds,done,at:(x,y)=>{const b=basis(K,x,y);let v=0;for(let k=0;k<K.poly;++k)v+=w[P.length+k]*b[k];for(let i=0;i<P.length;++i)v+=w[i]*K.at(Math.hypot(x-P[i][0],y-P[i][1]));return v;}};};
   if(hi-lo<1e-12)return {P:S,w:null,K,added:[],rounds:0,done:true,at:()=>lo};

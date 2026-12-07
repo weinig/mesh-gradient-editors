@@ -61,13 +61,17 @@ function hullBounded(S,C,region,o){
   const around=[];
   if(o.near)S.forEach((s,i)=>{const d=nearest(S,i,0),group=[];for(let reach=d/4,turn=0;reach<2*h;reach*=2,turn+=0.5)for(let a=0;a<8;++a){const q=[s[0]+reach*Math.cos(Math.PI*(a+turn)/4),s[1]+reach*Math.sin(Math.PI*(a+turn)/4)];
     if(q[0]>x0&&q[0]<x1&&q[1]>y0&&q[1]<y1&&S.every(t=>Math.hypot(t[0]-q[0],t[1]-q[1])>reach/2)&&places.every(t=>Math.hypot(t[0]-q[0],t[1]-q[1])>reach/8)){group.push(places.length);places.push(q);}}around.push(group);});
+  // And closing in on each stop, `o.core` rings of 8 places, each half as far out as the last, from half of a 32nd.
+  // They don't depend on the grid, and each ring is looked at by itself.
+  for(let j=1;j<=(o.core||0);++j)S.forEach(s=>{const reach=1/32/2**j,group=[];for(let a=0;a<8;++a){const q=[s[0]+reach*Math.cos(Math.PI*(a+j/2)/4),s[1]+reach*Math.sin(Math.PI*(a+j/2)/4)];
+    if(q[0]>x0&&q[0]<x1&&q[1]>y0&&q[1]<y1){group.push(places.length);places.push(q);}}around.push(group);});
   const all=places.length,n=S.length,m=K.poly,R=3*(n+m);
   const between=(p,q)=>K.at(Math.hypot(p[0]-q[0],p[1]-q[1]));
   const column=p=>{const col=new Float64Array(all);for(let c=0;c<all;++c)col[c]=between(places[c],p);return col;};
   const fixed=S.map(column),columns=new Map(),held=new Set();
-  const taken=new Uint8Array(all);for(let c=0;c<nx*ny;++c){const q=places[c];if(S.some(s=>Math.hypot(s[0]-q[0],s[1]-q[1])<h/2))taken[c]=1;}
+  const taken=new Uint8Array(all),beside=o.taken===false?1e-9:h/2;for(let c=0;c<nx*ny;++c){const q=places[c];if(S.some(s=>Math.hypot(s[0]-q[0],s[1]-q[1])<beside))taken[c]=1;}
   const result=(sol,keys,rounds,done)=>{const P=S.concat(keys.map(key=>places[key/F|0])),V=S.map((_,i)=>[0,1,2].map(k=>sol[k*(n+m)+i])).concat(keys.map((key,a)=>faces[key%F].n.map(v=>v*sol[R+a])));
-    return {hull,dim,P,V,added:[...new Set(keys.map(key=>key/F|0))].map(c=>places[c]),holds:keys.length,rounds,done,
+    return {hull,dim,P,V,keys:keys.slice(),F,cells:nx*ny,places,added:[...new Set(keys.map(key=>key/F|0))].map(c=>places[c]),holds:keys.length,rounds,done,
       at:(x,y)=>{const b=basis(K,x,y),v=[0,0,0];for(let k=0;k<3;++k)for(let q=0;q<m;++q)v[k]+=sol[k*(n+m)+n+q]*b[q];
         for(let i=0;i<P.length;++i){const g=K.at(Math.hypot(x-P[i][0],y-P[i][1])),w=V[i];v[0]+=w[0]*g;v[1]+=w[1]*g;v[2]+=w[2]*g;}return v;}};};
   if(!dim)return {hull,dim,P:S,V:[],added:[],holds:0,rounds:0,done:true,at:()=>C[0].slice()};

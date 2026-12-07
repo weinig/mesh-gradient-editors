@@ -268,7 +268,8 @@ What the hull gives that the box of ranges doesn't:
 ## The definition, measured
 
 `docs/freeform.md` writes the candidate down: the hull in four components, the tension 1 over the box's shorter
-side. `definition.py` takes the editor's own solve out of `editor.js` and measures that.
+side. `definition.py` takes the editor's own solve out of `editor.js` and measures that. The figures here are with
+the places the editor had then; the next section changes them.
 
     python3 prototypes/added-points/definition.py
 
@@ -329,8 +330,117 @@ the most the gradient moves in a step.
 | 2 | 0.003 | 0.005 | 0.013 |
 | 3 | 0.003 | 0.006 | 0.012 |
 
-Half the steps are 0.002 to 0.003 whichever it is. The largest within the hull are 2 or 3 of 255: a
-place taken up or let go, most likely, which wasn't checked.
+Half the steps are 0.002 to 0.003 whichever it is. The largest within the hull are 2 or 3 of 255.
+
+**Which of it is the tolerance and which the grid.** Tension 1, with room to finish:
+`definition.py --tolerance 0.0005 --grid 64`. A stop that agrees, at worst over the 40; then the dragged stop's
+largest step.
+
+| Tolerance, grid | Agrees: opaque | With alpha | Dragged: by component | Within the hull | Holds, milliseconds at most, with alpha |
+|---|---|---|---|---|---|
+| 0.002, 32 | 0.012 | 0.035 | 0.0041 | 0.0102 | 186, 94 |
+| 0.0005, 32 | 0.009 | 0.024 | 0.0030 | 0.0097 | 274, 763 |
+| 0.000125, 32 | 0.009 | 0.012 | 0.0026 | 0.0097 | 378, 593 |
+| 0.0005, 64 | 0.008 | 0.013 | 0.0027 | 0.0066 | 320, 1,695 |
+
+- **A stop that agrees is the tolerance's, down to what the grid leaves:** with alpha it falls by a third for each
+  quarter of the tolerance, and opaque it stops at 0.009, as it did component by component.
+- **The dragged stop's step within the hull is the grid's.** A sixteenth of the tolerance leaves it where it was,
+  and twice the grid takes a third off. Component by component it was the tolerance's and comes down to the
+  spline's own 0.003. Within the hull a hold is at a place and a face, and what moves as the stop does is which.
+- **Either costs.** With alpha a quarter of the tolerance is eight times the solve, and twice the grid twice that
+  again.
+
+## What the dragged stop and the grid were showing
+
+`patch.py` set out to find a better way to hold a patch of contact, and found the patch wasn't the trouble. It's
+`hull.py`'s solve with its parts switched off one at a time, a tension of 1 in the box, within 0.0005.
+
+    python3 prototypes/added-points/patch.py            where a dragged stop's steps come from
+    python3 prototypes/added-points/patch.py --rest     the grid and a stop that agrees, the same ways
+    python3 prototypes/added-points/patch.py --where    where in the box a finer grid changes the gradient
+    python3 prototypes/added-points/patch.py --stops    the slope at the stops, and stops as discs
+    python3 prototypes/added-points/patch.py --core     rings of places closing in on each stop
+
+**The dragged stop's steps were a rule's.** A place of the grid's within half a cell of a stop was left to the
+stop, so as a stop moved the places beside it came and went. "Six stops", the largest step:
+
+| | Largest step |
+|---|---|
+| No bounds | 0.0028 |
+| As it was | 0.0099 |
+| No rings | 0.0099 |
+| No place left out | 0.0059 |
+| The same, within 0.00005 | 0.0055 |
+| The same, at a grid of 64 | 0.0054 |
+
+The rings held nothing here. With no place left out the grid's gradients and a stop that agrees are as they were,
+and no solve failed: a place beside a stop is nearly in the hull already. What's left, twice the spline's, is
+there at any tolerance and grid, with 20 to 120 holds changing every step: in a level patch a place pushes with
+next to nothing and comes and goes freely.
+
+**The rings weren't needed within the hull.** A stop that agrees, over 40 gradients, in 1 of 2, 9 of 10 and at
+worst: 0.0012, 0.0052, 0.0107 with them and 0.0009, 0.0020, 0.0107 without, within 0.0005. They help "Two stops
+close together" at a grid of 16 and nothing else measured.
+
+**A finer grid changes the gradient everywhere, and doesn't settle.** "Four stops" moves 0.008 from 16 to 32,
+0.008 to 64 and 0.007 to 128: 0.003 on average over the box, and most a third of the box from any stop.
+
+**It's the stops.** A stop whose color is a corner of the hull can't have a slope: either way along it the color
+would leave the hull. So held everywhere, the gradient is level at every such stop. A point can't hold a plate's
+slope, so that isn't something to ask for outright, and the grid's places only bring it about as they close in.
+The largest slope at a stop:
+
+| Preset | No bounds | Grid of 16 | 32 | 64 | 128 |
+|---|---|---|---|---|---|
+| Four stops | 1.39 | 0.53 | 0.40 | 0.37 | 0.31 |
+| Three stops | 1.19 | 0.44 | 0.30 | 0.30 | 0.23 |
+| Six stops | 1.19 | 0.48 | 0.33 | 0.26 | 0.26 |
+| Stops in one corner | 3.23 | 1.49 | 1.23 | 1.29 | 1.19 |
+
+Stops made discs of 0.01, their color at 8 places round them, are level to begin with, and the grid nearly drops
+out: 0.0004 on average between 32 and 64 where points have 0.0032. But a disc is more stop, and one added where
+the gradient has its color and a slope isn't a stop that agrees.
+
+**Rings of places closing in on each stop do it without that.** Places to hold the hull at, not more of the stop:
+8 to a ring, each ring half as far out as the last, from a 64th of the shorter side. How far the gradient at 32
+is from the one at 64, on average and at most; the largest slope at a stop; how far from two rings fewer.
+
+| Preset | No rings | 3 rings | 5 rings | Slope: none, 3, 5 | 5 from 3 | 7 from 5 |
+|---|---|---|---|---|---|---|
+| Four stops | 0.0032, 0.008 | 0.0008, 0.003 | 0.0009, 0.003 | 0.37, 0.19, 0.11 | 0.0006, 0.002 | 0 |
+| Six stops | 0.0010, 0.003 | 0.0005, 0.001 | 0.0003, 0.001 | 0.26, 0.19, 0.14 | 0.0006, 0.001 | 0 |
+| Scattered sunset | 0.0034, 0.007 | 0.0005, 0.002 | 0.0005, 0.002 | 1.05, 1.00, 0.98 | 0.0009, 0.003 | 0 |
+| Three stops | 0.0008, 0.003 | 0.0008, 0.002 | 0.0003, 0.001 | 0.30, 0.20, 0.14 | 0.0004, 0.001 | 0 |
+| Stops in one corner | 0.0061, 0.010 | 0.0045, 0.013 | 0.0061, 0.011 | 1.29, 0.72, 0.72 | 0.0041, 0.008 | 0 |
+
+- **The grid's share falls to a third or less for four of the five,** to 0.0003 to 0.0009 on average and 0.001 to
+  0.003 at most. "Stops in one corner" is as it was: its stops are close together in a corner of a box they don't
+  fill, and what the grid changes there is something else.
+- **Five rings are enough:** two more change nothing, at this tolerance. The innermost is 0.001 from the stop.
+- **The dragged stop's largest step falls again,** from 0.0059 to 0.0039, where the spline's is 0.0028.
+- **A stop that agrees moves it a little more:** 0.0019, 0.0057, 0.0178 where it was 0.0009, 0.0020, 0.0107. The
+  new stop brings rings of its own, and they hold the hull where the grid hadn't looked.
+- **It costs** 10 to 30 more holds.
+
+**Component by component the same places are better too.** A stop that agrees, within 0.0005: 0.0007, 0.0062,
+0.0095 as it was and 0.0006, 0.0016, 0.0027 with these. Past the range between the places: 0.084 as it was and
+0.027. The first rings were only needed for what the rule left out.
+
+So: no place left out, the first rings gone, and five rings closing in on each stop. The editor has that now, for
+both ways of solving within. `definition.py` again, on the editor as it is:
+
+| Tension 1 | Before | Now |
+|---|---|---|
+| The dragged stop's largest step, within the hull | 0.0102 | 0.0048 |
+| A stop that agrees, opaque: 1 of 2, 9 of 10, worst | 0.004, 0.010, 0.012 | 0.004, 0.011, 0.017 |
+| With alpha | 0.005, 0.016, 0.038 | 0.005, 0.026, 0.048 |
+| Outside the hull between places, the presets | 0.001 to 0.021 | 0.001 to 0.006 |
+| Places held, the presets | 11 to 68 | 16 to 88 |
+| Rounds | 7 to 43 | 8 to 25 |
+| Unfinished of 240 gradients | 1 | 0 |
+
+A stop that agrees moves it a little more, and with alpha one gradient of 40 took 0.65 seconds.
 
 ## What it comes to
 

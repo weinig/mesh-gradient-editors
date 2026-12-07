@@ -34,11 +34,9 @@ the sheet goes level.
 With one stop, or stops all of one color, the gradient is that color.
 
 **The places** are where the hull is held. They are the centers of a grid's cells over the box, 32 cells to the
-shorter side and the nearest whole number to the longer, but for a cell whose center is within half a cell of a
-stop. And around each stop, rings of 8 places: the first at a quarter of the distance to its nearest stop, each
-next ring twice as far out and turned a sixteenth of a turn, while the ring is nearer than two cells. A ring's
-place is left out if it's outside the box, nearer a stop than half its ring's distance, or nearer an earlier place
-than an eighth of it.
+shorter side and the nearest whole number to the longer. And closing in on each stop, five rings of 8 places: the
+first a 64th of the shorter side from the stop, each next ring half as far out and turned a sixteenth of a turn.
+A ring's place outside the box is left out, and so is any place that's at a stop.
 
 That is a convex problem with one answer. An engine may find it any way and stop when no place is further outside
 *H* than 0.002 of a component's range.
@@ -65,17 +63,16 @@ with λ under 0; else hold the places furthest outside, each at the face it's fu
 ## What it has
 
 - **Every color is a mix of the stops'.** Two stops make a gradient between two colors. A color stays in any gamut
-  that's convex in the space, and under its alpha: over 40 gradients with alpha, 0.004 over at most, where kept
+  that's convex in the space, and under its alpha: over 40 gradients with alpha, 0.005 over at most, where kept
   component by component they're 0.33 over.
-- **A stop added where the gradient already has its color changes next to nothing:** 0.004 typically and 0.012 at
-  worst over 40 opaque gradients, at the tolerance above, and 0.005 and 0.04 with alpha; 0.001 and 0.008, opaque,
-  at a tenth of the tolerance. Cut off at each component's
-  range after fitting, the same edit moves a gradient by up to 0.7.
+- **A stop added where the gradient already has its color changes next to nothing:** 0.004 typically and 0.017 at
+  worst over 40 opaque gradients, at the tolerance above, and 0.005 and 0.05 with alpha. Cut off at each
+  component's range after fitting, the same edit moves a gradient by up to 0.7.
 - **Two stops brought together become one:** 0.006 from the gradient with one, at a thousandth of the way apart.
 - **It doesn't depend on which axes the space has,** or on any other mix of the components.
-- **It's drawn as a sum at each pixel,** after a solve of 1 to 24 milliseconds in script for the editor's presets of 2 to 8
-  stops, with 11 to 68 places held in 7 to 43 rounds; up to 115 milliseconds and 186 holds for ten stops with
-  alpha.
+- **It's drawn as a sum at each pixel,** after a solve of 1 to 26 milliseconds in script for the editor's presets
+  of 2 to 8 stops, with 16 to 88 places held in 8 to 25 rounds. Ten stops with alpha take up to 233 holds, and
+  0.15 seconds but for one that took 0.65.
 
 ## What it isn't
 
@@ -83,8 +80,8 @@ with λ under 0; else hold the places furthest outside, each at the face it's fu
   editor's presets.
 - **That spline clamped.** Clamping leaves level patches with creases around them, and a stop put on one is news
   to the spline under it.
-- **As steady as the spline when a stop is dragged.** A stop moved round a small circle in 240 steps moves the
-  spline by 0.003 a step at most, and this by 0.010 to 0.013, about 3 of 255: most likely a hold taken up or let go.
+- **Quite as steady as the spline when a stop is dragged.** A stop moved round a small circle in 240 steps moves
+  the spline by 0.003 a step at most, and this by 0.005.
 - **Independent of the box.** The box is where the hull is held and what τ and the grid are measured in.
 
 ## What could have gone another way
@@ -92,25 +89,23 @@ with λ under 0; else hold the places furthest outside, each at the face it's fu
 | Choice | Here | Instead | What's known |
 |---|---|---|---|
 | The bounds | The colors' hull | Each component within the stops' range | By component it's 0.03 to 0.28 outside the hull, moves 0.07 to 0.15 if the space's axes are turned, and with alpha can go over it. The hull's solve is two to five times the work. |
-| τ | 1 | 0, the thin plate; or more | How far the gradient moves if the hull is held in a box as much again each side, for the presets: 0.009 to 0.18 with 0, the plate leaving the hull wherever it isn't held; 0.003 to 0.02 with 1, and 0.05 and 0.06 for two; to 0.016 with 2 and 0.014 with 3, and 0.03 for one whose stops are outside the box. More tension makes stops patches on their average. Which looks right hasn't been settled by eye. |
+| τ | 1 | 0, the thin plate; or more | How far the gradient moves if the hull is held in a box as much again each side, for the presets: 0.009 to 0.17 with 0, the plate leaving the hull wherever it isn't held; to 0.03 with 1, and 0.06 for one whose stops are outside the box; to 0.016 with 2 and 0.04 for that one; to 0.02 with 3 and 0.03. More tension makes stops patches on their average. Which looks right hasn't been settled by eye. |
 | τ's length | The box's shorter side | The stops' spread; a length given with the gradient | Any length taken from the stops moves when a stop lands outside the others: a stop that agrees then moves the gradient by up to 0.03, and 0.08 with a τ of 3, by component. |
-| Where the hull is held | A grid's places and rings | Everywhere in the box | Everywhere has no finite form. The gradient at a grid of 32 is 0.007 to 0.03 from the one at 64, and by component each doubling about halves it. Holding points where the gradient peaks was no better and less steady. |
-| The rings | As above | None | Without them, what's wrong between two stops closer than a cell isn't seen: a stop that agrees moved a gradient by 0.11, by component. They're the least principled part. |
-| The tolerance | 0.002 | Exact | Exact is the definition; the tolerance is how far an engine may stop short. Two engines at 0.002 can differ by about that. |
+| Where the hull is held | A grid's places and rings | Everywhere in the box | Everywhere has no finite form. For four of five presets the gradient at a grid of 32 is 0.0003 to 0.0009 on average from the one at 64, and 0.003 at most. Holding points where the gradient peaks was no better and less steady. |
+| The rings | Five, closing in on each stop | None | The hull asks for the gradient to be level at a stop whose color is a corner of it: either way along a slope the color would leave. A point can't hold a plate's slope, and the grid's places bring it about only as they close in, so without rings a finer grid moves the whole gradient by 0.003 on average at every doubling. Two rings more change nothing. A stop made a disc does as well, but a disc added where the gradient has a slope isn't a stop that agrees. |
+| The tolerance | 0.002 | Exact | Exact is the definition; the tolerance is how far an engine may stop short. Two engines at 0.002 can differ by about that. A tighter one brings a stop that agrees closer, for several times the solve. |
 | A stop's size | None | A disc, a spread | The editor has discs. They weren't needed for any of the three properties. |
 | Hues | Not said | | A hull of colors with a hue in them isn't a set of mixes. A polar space would need the hull taken in its rectangular twin. |
 
 ## What isn't known
 
 The figures above are `prototypes/added-points/definition.py`'s, which runs the editor's own solve as this
-has it, and `hull.py`'s.
-
+has it, and `hull.py`'s and `patch.py`'s.
 
 - **How it looks against τ = 0 and τ = 3,** to someone choosing between them.
-- **Whether a grid of 32 is enough.** Between places the gradient is 0.002 to 0.006 outside the hull, and 0.02
-  between two stops much closer than a cell.
+- **Whether a grid of 32 is enough.** Between places the gradient is 0.001 to 0.006 outside the hull.
 - **The cost for many stops.** The hull's faces are found by trying every four colors, and the holds grow with the
   stops.
 - **Anything outside srgb.**
-- **How many rounds it can take.** The editor stops at 200. At 60, 1 in 40 opaque gradients and 6 in 40 with alpha
-  weren't finished; at 200, one with alpha at a τ of 2.
+- **What the grid still changes for "Stops in one corner":** 0.006 on average between 32 and 64, rings or no
+  rings. Its stops are close together in a corner of a box they don't fill.

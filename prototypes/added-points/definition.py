@@ -6,6 +6,9 @@ of editor.js, so what's measured is what the editor draws.
 Takes the presets from ../tension-spline/each.py, and runs in JavaScriptCore's shell:
 python3 prototypes/added-points/definition.py
 python3 prototypes/added-points/definition.py --room 3    measure 3 alone, with five times the rounds and holds
+python3 prototypes/added-points/definition.py --tolerance 0.0005 [--grid 64]
+                                                          measures 3 and 4 at a tension of 1, held to that tolerance
+                                                          and at that grid, with five times the rounds and holds
 """
 
 import json
@@ -106,7 +109,17 @@ for(const tau of TAUS)for(const how of ["free","range","hull"]){let last=null,be
 """
 
 # With --room, the editor's limits on rounds and holds are five times what they are, and only the measure named runs.
-if "--room" in sys.argv:
+tolerance = sys.argv[sys.argv.index("--tolerance") + 1] if "--tolerance" in sys.argv else None
+grid = sys.argv[sys.argv.index("--grid") + 1] if "--grid" in sys.argv else "32"
+if tolerance:
+    for limit, more in [("WITHIN_SPLINE_ROUNDS = 200", "WITHIN_SPLINE_ROUNDS = 1000"), ("WITHIN_SPLINE_MOST = 240", "WITHIN_SPLINE_MOST = 1200"),
+                        ("WITHIN_SPLINE_TOLERANCE = 0.002", "WITHIN_SPLINE_TOLERANCE = " + tolerance), ("const TAUS=[1,2,3];", "const TAUS=[1];"), ("1/(n||32)", "1/(n||" + grid + ")")]:
+        assert (editor + MEASURES).count(limit) == 1, limit
+        editor, MEASURES = editor.replace(limit, more), MEASURES.replace(limit, more)
+    parts = re.split(r"(?m)^(?=// \d\. )", MEASURES)
+    MEASURES = parts[0] + "".join(part for part in parts[1:] if part[3] in "34")
+    print("Held to within " + tolerance + ", at a grid of " + grid + ":")
+elif "--room" in sys.argv:
     for limit, more in [("WITHIN_SPLINE_ROUNDS = 200", "WITHIN_SPLINE_ROUNDS = 1000"), ("WITHIN_SPLINE_MOST = 240", "WITHIN_SPLINE_MOST = 1200")]:
         assert editor.count(limit) == 1
         editor = editor.replace(limit, more)

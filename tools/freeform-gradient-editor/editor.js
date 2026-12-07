@@ -551,32 +551,41 @@ function fitSpline(colors, within = false) {
     };
 }
 
-// The places a bounded spline is looked at: a grid over the box, then around each stop a ring's worth at a quarter of
-// the way to its nearest stop and doubling out to the grid's spacing, for what's narrower than the grid. `around`
-// has each stop's.
+// The places a bounded spline is looked at: the centers of a grid's cells over the box, and closing in on each stop,
+// rings of 8 places, each ring half as far out as the last and turned, from half a cell. `around` has each ring's.
+//
+// The rings are for what the bounds ask at a stop. A stop at an end of the range, or a corner of the hull, can't
+// have a slope there: either way along it the color would be past. So the bounded sheet is level at such a stop,
+// which a point can't be asked for outright and the grid's places bring about only as they close in. Without the
+// rings a finer grid moves the whole gradient, at every doubling.
+//
+// No place is left out for being near a stop, only for being at one: places that came and went as a stop moved made
+// a dragged stop's gradient move in steps.
 function lookedAt(points, [x0, y0, x1, y1], spacing) {
     const nx = Math.max(2, Math.round((x1 - x0) / spacing)), ny = Math.max(2, Math.round((y1 - y0) / spacing));
     const places = [];
     for (let c = 0; c < nx * ny; ++c)
         places.push([x0 + (Math.floor(c / ny) + 0.5) / nx * (x1 - x0), y0 + (c % ny + 0.5) / ny * (y1 - y0)]);
-    const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-    const own = points.filter(point => !point.ring);
-    const around = own.map(point => {
-        const nearest = Math.min(...own.filter(other => other !== point).map(other => apart(point.position, other.position)));
-        const group = [];
-        for (let reach = nearest / 4, turn = 0; reach > 0 && reach < 2 * spacing; reach *= 2, turn += 0.5) {
+    const around = [];
+    for (let ring = 1; ring <= WITHIN_SPLINE_RINGS; ++ring) {
+        const reach = spacing / 2 ** ring;
+        for (const point of points) {
+            if (point.ring)
+                continue;
+            const group = [];
             for (let a = 0; a < 8; ++a) {
-                const place = [point.position[0] + reach * Math.cos(Math.PI * (a + turn) / 4), point.position[1] + reach * Math.sin(Math.PI * (a + turn) / 4)];
-                if (place[0] > x0 && place[0] < x1 && place[1] > y0 && place[1] < y1
-                    && points.every(other => apart(other.position, place) > reach / 2) && places.every(other => apart(other, place) > reach / 8)) {
+                const place = [point.position[0] + reach * Math.cos(Math.PI * (a + ring / 2) / 4), point.position[1] + reach * Math.sin(Math.PI * (a + ring / 2) / 4)];
+                if (place[0] > x0 && place[0] < x1 && place[1] > y0 && place[1] < y1) {
                     group.push(places.length);
                     places.push(place);
                 }
             }
+            around.push(group);
         }
-        return group;
-    });
-    return { places, around, nx, ny };
+    }
+    // A place that's at one of the spline's own points is that point's.
+    const taken = places.map(place => points.some(point => Math.hypot(point.position[0] - place[0], point.position[1] - place[1]) < 1e-9 * spacing));
+    return { places, around, taken, nx, ny };
 }
 
 // The points that keep a spline within its stops' colors, component by component: where the sheet would go past the
@@ -585,25 +594,23 @@ function lookedAt(points, [x0, y0, x1, y1], spacing) {
 //
 // 1. Fit the spline through the stops' points and whatever is held so far.
 // 2. Drop any held point whose weight pulls the sheet toward its end of the range: it would stay within without it.
-// 3. Else look at the sheet at a grid of places over the box, and around stops that are closer than the grid, at
-//    rings from a quarter of the way to the nearest stop and doubling. Where it's more than a tolerance past the
-//    range, hold the place that's furthest past among its neighbors.
+// 3. Else look at the sheet at the places of lookedAt(): a grid over the box, and rings closing in on each stop.
+//    Where it's more than a tolerance past the range, hold the place that's furthest past among its neighbors, or
+//    in its ring.
 // 4. Until nothing is dropped or added.
 //
 // It's the sheet that bends least among those that have the stops' colors and are within their range at the places
 // looked at. `points` are the spline's own, in its units; `box` is the gradient box in them and `spacing` the grid's.
 // Returns the added places, how many each component holds, and the solution as fitSpline has it: a row for each
 // point, each added place, and each term. Null if a solve fails.
-const WITHIN_SPLINE_GRID = 32, WITHIN_SPLINE_TOLERANCE = 0.002, WITHIN_SPLINE_ROUNDS = 200, WITHIN_SPLINE_MOST = 240;
+const WITHIN_SPLINE_GRID = 32, WITHIN_SPLINE_TOLERANCE = 0.002, WITHIN_SPLINE_ROUNDS = 200, WITHIN_SPLINE_MOST = 240, WITHIN_SPLINE_RINGS = 5;
 function heldPoints(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
-    const { places, around, nx, ny } = lookedAt(points, [x0, y0, x1, y1], spacing), apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const { places, around, taken, nx, ny } = lookedAt(points, [x0, y0, x1, y1], spacing);
     const all = places.length, fixed = points.length;
     const column = (position, itsTension) => Float64Array.from(places, place => splineBasis((place[0] - position[0]) ** 2 + (place[1] - position[1]) ** 2, itsTension));
     const fixedColumns = points.map(point => column(point.position, point.tension));
     const termColumns = terms.map((_, k) => Float64Array.from(places, place => term(k, place)));
     const columns = new Map();
-    // A place of the grid's that's as good as at one of the spline's own points is left to that point.
-    const taken = places.map((place, c) => c < nx * ny && points.some(point => apart(point.position, place) < spacing / 2));
     // An added point's weight where it holds the sheet down from the top of the range has this sign.
     const sign = tension ? 1 : -1;
     const sets = [], weights = [], each = [];
@@ -674,7 +681,7 @@ function heldPoints(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
             for (const group of around) {
                 let top = -1;
                 for (const c of group) {
-                    if (past[c] > tolerance && !holds.has(c) && (top < 0 || past[c] > past[top]))
+                    if (past[c] > tolerance && !taken[c] && !holds.has(c) && (top < 0 || past[c] > past[top]))
                         top = c;
                 }
                 if (top >= 0 && room()) {
@@ -824,7 +831,7 @@ function colorHull(colors) {
 // The hull is the same hull either way. Returns what heldPoints() does, and `hull`: its faces, its dimension, and
 // how many holds there are. Null if the spline's system can't be solved or the colors are all one.
 function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
-    const { places, around, nx, ny } = lookedAt(points, [x0, y0, x1, y1], spacing), apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const { places, around, taken, nx, ny } = lookedAt(points, [x0, y0, x1, y1], spacing);
     const all = places.length, fixed = points.length, size = fixed + terms.length;
     const ranges = [0, 1, 2, 3].map(k => {
         const values = points.map(point => point.color[k]), range = Math.max(...values) - Math.min(...values);
@@ -879,7 +886,6 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
         });
         return true;
     };
-    const taken = places.map((place, c) => c < nx * ny && points.some(point => apart(point.position, place) < spacing / 2));
     const sign = tension ? 1 : -1;
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
     // A hold is a place and a face, as place * F + face.
@@ -965,7 +971,7 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
         for (const group of around) {
             let top = -1;
             for (const c of group) {
-                if (open(c) && (top < 0 || past[c] > past[top]))
+                if (open(c) && !taken[c] && (top < 0 || past[c] > past[top]))
                     top = c;
             }
             if (top >= 0 && room()) {
