@@ -64,15 +64,18 @@ with λ under 0; else hold the places furthest outside, each at the face it's fu
 
 ## What it has
 
-- **Every color is a mix of the stops'.** Two stops make a gradient between two colors. A color stays under its
-  alpha, and in any gamut that's convex in the space.
-- **A stop added where the gradient already has its color changes next to nothing:** 0.004 typically and 0.02 at
-  worst over 40 gradients, at the tolerance above; 0.001 and 0.008 at a tenth of it. Cut off at each component's
+- **Every color is a mix of the stops'.** Two stops make a gradient between two colors. A color stays in any gamut
+  that's convex in the space, and under its alpha: over 40 gradients with alpha, 0.004 over at most, where kept
+  component by component they're 0.33 over.
+- **A stop added where the gradient already has its color changes next to nothing:** 0.004 typically and 0.012 at
+  worst over 40 opaque gradients, at the tolerance above, and 0.005 and 0.04 with alpha; 0.001 and 0.008, opaque,
+  at a tenth of the tolerance. Cut off at each component's
   range after fitting, the same edit moves a gradient by up to 0.7.
 - **Two stops brought together become one:** 0.006 from the gradient with one, at a thousandth of the way apart.
 - **It doesn't depend on which axes the space has,** or on any other mix of the components.
-- **It's drawn as a sum at each pixel,** after a solve of 1 to 50 milliseconds in script for 2 to 8 stops, with
-  5 to 51 places held.
+- **It's drawn as a sum at each pixel,** after a solve of 1 to 24 milliseconds in script for the editor's presets of 2 to 8
+  stops, with 11 to 68 places held in 7 to 43 rounds; up to 115 milliseconds and 186 holds for ten stops with
+  alpha.
 
 ## What it isn't
 
@@ -80,6 +83,8 @@ with λ under 0; else hold the places furthest outside, each at the face it's fu
   editor's presets.
 - **That spline clamped.** Clamping leaves level patches with creases around them, and a stop put on one is news
   to the spline under it.
+- **As steady as the spline when a stop is dragged.** A stop moved round a small circle in 240 steps moves the
+  spline by 0.003 a step at most, and this by 0.010 to 0.013, about 3 of 255: most likely a hold taken up or let go.
 - **Independent of the box.** The box is where the hull is held and what τ and the grid are measured in.
 
 ## What could have gone another way
@@ -87,7 +92,7 @@ with λ under 0; else hold the places furthest outside, each at the face it's fu
 | Choice | Here | Instead | What's known |
 |---|---|---|---|
 | The bounds | The colors' hull | Each component within the stops' range | By component it's 0.03 to 0.28 outside the hull, moves 0.07 to 0.15 if the space's axes are turned, and with alpha can go over it. The hull's solve is two to five times the work. |
-| τ | 1 | 0, the thin plate; or more | With 0 the box is in the gradient by 0.01 to 0.19: the plate leaves the bounds wherever it isn't held. With 3 it's out to 0.005, by component, but stops look like patches on their average. Which looks right hasn't been settled by eye. |
+| τ | 1 | 0, the thin plate; or more | How far the gradient moves if the hull is held in a box as much again each side, for the presets: 0.009 to 0.18 with 0, the plate leaving the hull wherever it isn't held; 0.003 to 0.02 with 1, and 0.05 and 0.06 for two; to 0.016 with 2 and 0.014 with 3, and 0.03 for one whose stops are outside the box. More tension makes stops patches on their average. Which looks right hasn't been settled by eye. |
 | τ's length | The box's shorter side | The stops' spread; a length given with the gradient | Any length taken from the stops moves when a stop lands outside the others: a stop that agrees then moves the gradient by up to 0.03, and 0.08 with a τ of 3, by component. |
 | Where the hull is held | A grid's places and rings | Everywhere in the box | Everywhere has no finite form. The gradient at a grid of 32 is 0.007 to 0.03 from the one at 64, and by component each doubling about halves it. Holding points where the gradient peaks was no better and less steady. |
 | The rings | As above | None | Without them, what's wrong between two stops closer than a cell isn't seen: a stop that agrees moved a gradient by 0.11, by component. They're the least principled part. |
@@ -97,12 +102,15 @@ with λ under 0; else hold the places furthest outside, each at the face it's fu
 
 ## What isn't known
 
+The figures above are `prototypes/added-points/definition.py`'s, which runs the editor's own solve as this
+has it, and `hull.py`'s.
+
+
 - **How it looks against τ = 0 and τ = 3,** to someone choosing between them.
 - **Whether a grid of 32 is enough.** Between places the gradient is 0.002 to 0.006 outside the hull, and 0.02
   between two stops much closer than a cell.
 - **The cost for many stops.** The hull's faces are found by trying every four colors, and the holds grow with the
   stops.
-- **Anything with alpha or outside srgb,** beyond one preset in the editor's tests.
-- **The presets with τ in the box.** The figures for the editor's presets are with τ over the stops' spread, about
-  twice this τ; those for a stop that agrees and two that meet are with this one.
-- **Dragging.** By component a dragged stop moved the gradient steadily; within the hull it wasn't measured.
+- **Anything outside srgb.**
+- **How many rounds it can take.** The editor stops at 200. At 60, 1 in 40 opaque gradients and 6 in 40 with alpha
+  weren't finished; at 200, one with alpha at a τ of 2.

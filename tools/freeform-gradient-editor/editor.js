@@ -594,7 +594,7 @@ function lookedAt(points, [x0, y0, x1, y1], spacing) {
 // looked at. `points` are the spline's own, in its units; `box` is the gradient box in them and `spacing` the grid's.
 // Returns the added places, how many each component holds, and the solution as fitSpline has it: a row for each
 // point, each added place, and each term. Null if a solve fails.
-const WITHIN_SPLINE_GRID = 32, WITHIN_SPLINE_TOLERANCE = 0.002, WITHIN_SPLINE_ROUNDS = 60, WITHIN_SPLINE_MOST = 160;
+const WITHIN_SPLINE_GRID = 32, WITHIN_SPLINE_TOLERANCE = 0.002, WITHIN_SPLINE_ROUNDS = 200, WITHIN_SPLINE_MOST = 240;
 function heldPoints(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
     const { places, around, nx, ny } = lookedAt(points, [x0, y0, x1, y1], spacing), apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
     const all = places.length, fixed = points.length;

@@ -265,6 +265,73 @@ What the hull gives that the box of ranges doesn't:
   neither; the editor's hull is in four.
 - **Nothing depends on which axes the space has.**
 
+## The definition, measured
+
+`docs/freeform.md` writes the candidate down: the hull in four components, the tension 1 over the box's shorter
+side. `definition.py` takes the editor's own solve out of `editor.js` and measures that.
+
+    python3 prototypes/added-points/definition.py
+
+**The presets.** Places held, rounds, and milliseconds here:
+
+| Tension | Places | Rounds | Milliseconds | Outside the hull between places |
+|---|---|---|---|---|
+| 1 | 11 to 68 | 7 to 43 | 1 to 24 | 0.001 to 0.005, and 0.009 and 0.021 for two |
+| 2 | 8 to 59 | 6 to 44 | 1 to 19 | the same |
+| 3 | 6 to 49 | 5 to 37 | 1 to 10 | the same |
+
+**The box.** How far the gradient moves if the hull is held in a box as much again each side:
+
+| Preset | No tension | 1 | 2 | 3 |
+|---|---|---|---|---|
+| Four stops | 0.027 | 0.009 | 0.005 | 0.004 |
+| Three stops | 0.048 | 0.008 | 0.005 | 0.004 |
+| Six stops | 0.009 | 0.004 | 0.004 | 0.002 |
+| Scattered sunset | 0.090 | 0.021 | 0.016 | 0.010 |
+| Two stops close together | 0.035 | 0.006 | 0.000 | 0.000 |
+| Black and white stops | 0.010 | 0.008 | 0.008 | 0.003 |
+| Stops on a line | | 0.018 | 0.007 | 0.008 |
+| Stops in one corner | 0.178 | 0.057 | 0.012 | 0.014 |
+| Spread | 0.019 | 0.003 | 0.002 | 0.001 |
+| Stops just outside the box | 0.075 | 0.051 | 0.033 | 0.034 |
+| Thin box | 0.023 | 0.009 | 0.005 | 0.003 |
+| Finch et al., Figure 8 | | 0.007 | 0.001 | 0.000 |
+
+A tension of 1 takes most of the box out and leaves 0.05 for two presets; 2 leaves 0.03 for one, whose stops are
+outside the box, where a larger box holds the hull around them and a smaller can't.
+
+**A stop that agrees, and alpha.** Over 40 gradients of 3 to 10 stops: in 1 of 2, 9 of 10, and at worst.
+
+| | By component | Within the hull | Over its alpha: by component | Within the hull |
+|---|---|---|---|---|
+| Opaque, tension 1 | 0.002, 0.006, 0.010 | 0.004, 0.010, 0.012 | | |
+| Opaque, 2 | 0.002, 0.006, 0.007 | 0.003, 0.009, 0.014 | | |
+| Opaque, 3 | 0.002, 0.005, 0.006 | 0.003, 0.007, 0.012 | | |
+| With alpha, 1 | 0.002, 0.004, 0.005 | 0.005, 0.016, 0.038 | 0.325 | 0.004 |
+| With alpha, 2 | 0.002, 0.005, 0.005 | 0.005, 0.021, 0.069 | 0.318 | 0.006 |
+| With alpha, 3 | 0.001, 0.004, 0.005 | 0.006, 0.019, 0.039 | 0.308 | 0.004 |
+
+Component by component a premultiplied color is a third over its alpha; within the hull it isn't. In four
+components the hull has up to 28 faces and takes up to 186 holds and 115 milliseconds, and a stop that agrees
+moves it three times what it does opaque.
+
+**The rounds it's given matter.** The editor stopped at 60 rounds and 160 holds. At that, 1 of the 40 opaque
+gradients and 6 or 7 of the 40 with alpha weren't finished: a stop that agrees then moved one by 0.33, and one was
+0.065 over its alpha. With five times the room every one finishes. The editor now stops at 200 and 240, where one
+with alpha at a tension of 2 is left unfinished.
+
+**A stop dragged shows the holds changing.** "Six stops", its second stop round a circle of 0.08 in 240 steps:
+the most the gradient moves in a step.
+
+| Tension | No bounds | By component | Within the hull |
+|---|---|---|---|
+| 1 | 0.003 | 0.004 | 0.010 |
+| 2 | 0.003 | 0.005 | 0.013 |
+| 3 | 0.003 | 0.006 | 0.012 |
+
+Half the steps are 0.002 to 0.003 whichever it is. The largest within the hull are 2 or 3 of 255: a
+place taken up or let go, most likely, which wasn't checked.
+
 ## What it comes to
 
 A gradient that is drawn as the spline is, a sum over centers at each pixel, and has the three things wanted:
