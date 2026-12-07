@@ -597,7 +597,7 @@ input.percent { width: 64px; }
                 </select>
                 <span class="note">in the series' table</span>
             </div>
-            <div id="limitRow" class="row" title="What's done where the thin plate spline or the biharmonic series goes past the stops' colors. Left as it is: nothing, and the colors are clipped or gamut mapped to draw them. Clamped: each of the color's components, in the space it's interpolated in, is held to the range of the stops' own, which leaves a level patch with a crease around it. Eased in: the same, but each component bends as it nears the end of its range so that it gets there level, with no crease; what's near the end is moved toward it, over at most a quarter of the range and never as far as the next stop's component, so every stop keeps its color. Neither changes a color that's well inside the stops' range, and neither is part of the models: they're what a rule on top of them would do. Solved within, for the series alone: the stops' range is part of the problem, so the sheet is the one that bends least among those that never leave it. It lies level where it meets the range and leaves it smoothly, a stop added where the gradient already has its color changes nothing, and two stops brought together become one. It has no formula: it takes hundreds of steps, a few at a time, and the box is drawn again as it settles. The spline is left as it is.">
+            <div id="limitRow" class="row" title="What's done where the thin plate spline or the biharmonic series goes past the stops' colors. Left as it is: nothing, and the colors are clipped or gamut mapped to draw them. Clamped: each of the color's components, in the space it's interpolated in, is held to the range of the stops' own, which leaves a level patch with a crease around it. Eased in: the same, but each component bends as it nears the end of its range so that it gets there level, with no crease; what's near the end is moved toward it, over at most a quarter of the range and never as far as the next stop's component, so every stop keeps its color. Neither changes a color that's well inside the stops' range, and neither is part of the models: they're what a rule on top of them would do. Solved within: the stops' range is part of the problem, so the sheet is the one that bends least among those that never leave it. It lies level where it meets the range and leaves it smoothly, a stop added where the gradient already has its color changes next to nothing, and two stops brought together become one. For the spline it's the spline's own sum with points added, the dark dots, each holding it at an end of the range: a few rounds of the spline's solve, at a grid of places over the box. With no tension the box is part of it, since the plate leaves the range wherever it isn't held; with tension, hardly. For the series it has no formula: it takes hundreds of steps, a few at a time, and the box is drawn again as it settles.">
                 <label for="limit">Past the stops</label>
                 <select id="limit">
                     <option value="none">Left as it is</option>
@@ -5513,7 +5513,7 @@ function solveLinear(matrix, values, size) {
 // `colors` are the stops' as the renderer takes them: premultiplied, a polar space's hues moved to within half a turn
 // of their mean. Positions are in units of the box's shorter side, then moved by -origin and divided by scale, so
 // the stops' centroid is at 0 and the farthest stop at a distance of 1.
-function fitSpline(colors) {
+function fitSpline(colors, within = false) {
     const [sx, sy] = boxScale();
     // Where stops share a position, the last one is used.
     const points = [];
@@ -5592,7 +5592,7 @@ function fitSpline(colors) {
 
     //     [ K   Q ] [ w ]   [ v ]
     //     [ Q^T 0 ] [ a ] = [ 0 ]
-    const count = points.length;
+    let count = points.length;
     const size = count + terms.length;
     const term = (k, [x, y]) => terms[k][0] + terms[k][1] * x + terms[k][2] * y;
     const matrix = new Float64Array(size * size);
@@ -5608,10 +5608,23 @@ function fitSpline(colors) {
         }
         values[i] = points[i].color.slice();
     }
-    const solution = solveLinear(matrix, values, size);
+    let solution = solveLinear(matrix, values, size);
     // Distinct positions make the system solvable, so this is only reached through rounding: the first color.
     if (!solution)
         return { boxScale: [sx, sy], origin, scale, tension, polynomial: [...points[0].color, 0, 0, 0, 0, 0, 0, 0, 0], centers: [], stops: [], rings: [], tensions: [], line: null };
+
+    // Solved within the stops' colors: points added where the spline would leave them, each held at the end of the
+    // range it was past. They come after the stops' own, for no stop, and are marked as a ring's points are.
+    let held = null;
+    if (within && own.length > 1) {
+        held = heldPoints(points, terms, term, tension, [-origin[0] / scale, -origin[1] / scale, (sx - origin[0]) / scale, (sy - origin[1]) / scale], 1 / (WITHIN_SPLINE_GRID * scale));
+        if (held) {
+            for (const position of held.positions)
+                points.push({ position, color: null, stop: -1, ring: true, held: true, tension });
+            solution = held.solution;
+            count = points.length;
+        }
+    }
 
     // The coefficients of 1, x and y, four components each.
     const polynomial = Array(12).fill(0);
@@ -5626,16 +5639,159 @@ function fitSpline(colors) {
     return {
         boxScale: [sx, sy], origin, scale, tension, polynomial, centers: points.map((point, i) => [...point.position, ...solution[i]]),
         stops: points.map(point => point.stop), rings: points.map(point => point.ring), tensions: points.map(point => point.tension), line: terms.length === 2 ? terms[1].slice(1) : null,
+        held: points.map(point => !!point.held), within: held ? { added: held.positions.length, most: Math.max(...held.each), rounds: held.rounds, finished: held.finished } : null,
     };
+}
+
+// The points that keep a spline within its stops' colors, component by component: where the sheet would go past the
+// range it's as if there were more stops, each holding it at the end of the range and pushing one way only. So the
+// bounded sheet is the spline's own sum with centers added, found a few at a time:
+//
+// 1. Fit the spline through the stops' points and whatever is held so far.
+// 2. Drop any held point whose weight pulls the sheet toward its end of the range: it would stay within without it.
+// 3. Else look at the sheet at a grid of places over the box, and around stops that are closer than the grid, at
+//    rings from a quarter of the way to the nearest stop and doubling. Where it's more than a tolerance past the
+//    range, hold the place that's furthest past among its neighbors.
+// 4. Until nothing is dropped or added.
+//
+// It's the sheet that bends least among those that have the stops' colors and are within their range at the places
+// looked at. `points` are the spline's own, in its units; `box` is the gradient box in them and `spacing` the grid's.
+// Returns the added places, how many each component holds, and the solution as fitSpline has it: a row for each
+// point, each added place, and each term. Null if a solve fails.
+const WITHIN_SPLINE_GRID = 32, WITHIN_SPLINE_TOLERANCE = 0.002, WITHIN_SPLINE_ROUNDS = 60, WITHIN_SPLINE_MOST = 160;
+function heldPoints(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
+    const nx = Math.max(2, Math.round((x1 - x0) / spacing)), ny = Math.max(2, Math.round((y1 - y0) / spacing));
+    const places = [];
+    for (let c = 0; c < nx * ny; ++c)
+        places.push([x0 + (Math.floor(c / ny) + 0.5) / nx * (x1 - x0), y0 + (c % ny + 0.5) / ny * (y1 - y0)]);
+    const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const own = points.filter(point => !point.ring);
+    const around = own.map(point => {
+        const nearest = Math.min(...own.filter(other => other !== point).map(other => apart(point.position, other.position)));
+        const group = [];
+        for (let reach = nearest / 4, turn = 0; reach > 0 && reach < 2 * spacing; reach *= 2, turn += 0.5) {
+            for (let a = 0; a < 8; ++a) {
+                const place = [point.position[0] + reach * Math.cos(Math.PI * (a + turn) / 4), point.position[1] + reach * Math.sin(Math.PI * (a + turn) / 4)];
+                if (place[0] > x0 && place[0] < x1 && place[1] > y0 && place[1] < y1
+                    && points.every(other => apart(other.position, place) > reach / 2) && places.every(other => apart(other, place) > reach / 8)) {
+                    group.push(places.length);
+                    places.push(place);
+                }
+            }
+        }
+        return group;
+    });
+    const all = places.length, fixed = points.length;
+    const column = (position, itsTension) => Float64Array.from(places, place => splineBasis((place[0] - position[0]) ** 2 + (place[1] - position[1]) ** 2, itsTension));
+    const fixedColumns = points.map(point => column(point.position, point.tension));
+    const termColumns = terms.map((_, k) => Float64Array.from(places, place => term(k, place)));
+    const columns = new Map();
+    // A place of the grid's that's as good as at one of the spline's own points is left to that point.
+    const taken = places.map((place, c) => c < nx * ny && points.some(point => apart(point.position, place) < spacing / 2));
+    // An added point's weight where it holds the sheet down from the top of the range has this sign.
+    const sign = tension ? 1 : -1;
+    const sets = [], weights = [], each = [];
+    let rounds = 0, finished = true;
+    for (let k = 0; k < 4; ++k) {
+        const values = points.map(point => point.color[k]);
+        const low = Math.min(...values), high = Math.max(...values), tolerance = WITHIN_SPLINE_TOLERANCE * (high - low);
+        const holds = new Map();
+        let solved = null, round = 0, done = false;
+        for (; round < WITHIN_SPLINE_ROUNDS && !done; ++round) {
+            const keys = [...holds.keys()], centers = [...points.map(point => [point.position, point.tension]), ...keys.map(c => [places[c], tension])];
+            const size = centers.length + terms.length, matrix = new Float64Array(size * size);
+            const right = Array.from({ length: size }, (_, i) => [i < fixed ? values[i] : i < centers.length ? (holds.get(keys[i - fixed]) > 0 ? high : low) : 0, 0, 0, 0]);
+            for (let i = 0; i < centers.length; ++i) {
+                for (let j = 0; j < centers.length; ++j)
+                    matrix[i * size + j] = splineBasis((centers[i][0][0] - centers[j][0][0]) ** 2 + (centers[i][0][1] - centers[j][0][1]) ** 2, centers[j][1]);
+                for (let t = 0; t < terms.length; ++t)
+                    matrix[i * size + centers.length + t] = matrix[(centers.length + t) * size + i] = term(t, centers[i][0]);
+            }
+            const answer = solveLinear(matrix, right, size);
+            if (!answer)
+                return null;
+            solved = { keys, answer: answer.map(row => row[0]) };
+            if (high - low < 1e-9)
+                break;
+            // All that pull the wrong way go at first; later only the worst, which can't go round in circles as easily.
+            const wrong = keys.map((c, i) => [c, sign * holds.get(c) * solved.answer[fixed + i]]).filter(entry => entry[1] < -1e-10).sort((a, b) => a[1] - b[1]);
+            if (wrong.length) {
+                for (const [c] of round < WITHIN_SPLINE_ROUNDS / 2 ? wrong : wrong.slice(0, 1))
+                    holds.delete(c);
+                continue;
+            }
+            const sheet = new Float64Array(all);
+            const add = (weight, values) => {
+                for (let c = 0; c < all; ++c)
+                    sheet[c] += weight * values[c];
+            };
+            fixedColumns.forEach((values, i) => add(solved.answer[i], values));
+            keys.forEach((c, i) => add(solved.answer[fixed + i], columns.get(c)));
+            termColumns.forEach((values, t) => add(solved.answer[centers.length + t], values));
+            const past = Float64Array.from(sheet, v => Math.max(v - high, low - v));
+            const hold = c => {
+                holds.set(c, sheet[c] > high ? 1 : -1);
+                if (!columns.has(c))
+                    columns.set(c, column(places[c], tension));
+            };
+            done = true;
+            const room = () => holds.size < WITHIN_SPLINE_MOST;
+            for (let i = 0; i < nx && room(); ++i) {
+                for (let j = 0; j < ny && room(); ++j) {
+                    const c = i * ny + j;
+                    if (past[c] <= tolerance || taken[c] || holds.has(c))
+                        continue;
+                    let top = true;
+                    for (let a = -1; a <= 1 && top; ++a) {
+                        for (let b = -1; b <= 1 && top; ++b) {
+                            const other = (i + a) * ny + j + b;
+                            if ((a || b) && i + a >= 0 && i + a < nx && j + b >= 0 && j + b < ny && (past[other] > past[c] || (past[other] === past[c] && other < c)))
+                                top = false;
+                        }
+                    }
+                    if (top) {
+                        hold(c);
+                        done = false;
+                    }
+                }
+            }
+            for (const group of around) {
+                let top = -1;
+                for (const c of group) {
+                    if (past[c] > tolerance && !holds.has(c) && (top < 0 || past[c] > past[top]))
+                        top = c;
+                }
+                if (top >= 0 && room()) {
+                    hold(top);
+                    done = false;
+                }
+            }
+        }
+        // Out of rounds: the last set that was solved, which has the stops' colors whatever else.
+        if (!done && high - low >= 1e-9)
+            finished = false;
+        rounds = Math.max(rounds, round);
+        sets.push(solved.keys);
+        weights.push(solved.answer);
+        each.push(solved.keys.length);
+    }
+    // Every component's points together: a place one component holds has no weight in the others.
+    const order = [...new Set(sets.flat())];
+    const solution = [
+        ...points.map((_, i) => weights.map(answer => answer[i])),
+        ...order.map(c => sets.map((keys, k) => keys.includes(c) ? weights[k][fixed + keys.indexOf(c)] : 0)),
+        ...terms.map((_, t) => weights.map((answer, k) => answer[fixed + sets[k].length + t])),
+    ];
+    return { positions: order.map(c => places[c]), solution, each, rounds, finished };
 }
 
 // The spline through the stops as they are, for the overlay, the numbers and a new stop's color: fit once for each
 // change to the stops, the box or the space.
 let fittedSpline = null;
 function currentSpline() {
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space, state.tension, state.tensionIn, state.seriesStops]);
+    const key = JSON.stringify([state.stops, state.width, state.height, state.space, state.tension, state.tensionIn, state.seriesStops, state.limit === "within"]);
     if (fittedSpline?.key !== key)
-        fittedSpline = { key, spline: fitSpline(stopColors()) };
+        fittedSpline = { key, spline: fitSpline(stopColors(), state.limit === "within") };
     return fittedSpline.spline;
 }
 
@@ -5647,7 +5803,7 @@ function viewSpline(spline) {
     const own = spline.centers.map((_, i) => i).filter(i => state.view === "term" && spline.stops[i] === selection);
     return {
         ...spline, centers: own.map(i => spline.centers[i]), stops: own.map(() => selection), rings: own.map((_, i) => i > 0),
-        tensions: own.map(i => spline.tensions[i]),
+        tensions: own.map(i => spline.tensions[i]), held: own.map(() => false),
     };
 }
 
@@ -6816,10 +6972,13 @@ const stopColors = () => rendererColors(state.stops.map(stop => interpolationCom
 // The spline a box's renderer takes: for the gradient, the part of it the view shows; for its second renderer, the
 // selected stop's influence, or U(r) around it.
 function rendererSpline(colors, scalar) {
-    const spline = fitSpline(colors);
-    if (scalar)
+    // The gradient's own is the one the overlay and the numbers have, solved within the stops' colors if that's
+    // chosen; the influence's is fit to its own colors and left as it is.
+    if (scalar) {
+        const spline = fitSpline(colors);
         return state.view === "basis" ? basisSpline(spline) : spline;
-    return viewSpline(spline);
+    }
+    return viewSpline(currentSpline());
 }
 
 // The part of a series the chosen view shows: all of it, the constant and the selected stop's term, or the first
@@ -8400,12 +8559,13 @@ function drawSplineRings(ctx, toPixels) {
         if (!spline.rings[i])
             return;
         const at = toPixels([(x * spline.scale + spline.origin[0]) / sx, (y * spline.scale + spline.origin[1]) / sy]);
+        // A ring's point is light, and a point added to keep the spline within the stops' colors dark.
         ctx.beginPath();
         ctx.arc(...at, 1.5, 0, 2 * Math.PI);
-        ctx.fillStyle = "#fff";
+        ctx.fillStyle = spline.held?.[i] ? "#000" : "#fff";
         ctx.fill();
         ctx.lineWidth = 0.75;
-        ctx.strokeStyle = "#000";
+        ctx.strokeStyle = spline.held?.[i] ? "#fff" : "#000";
         ctx.stroke();
     });
 }
@@ -9540,11 +9700,12 @@ function coefficientsText(spline) {
     const center = spline.origin.map((v, axis) => `${(100 * v / spline.boxScale[axis]).toFixed(1)}%`).join(" ");
     // A stop's weights are its own place's and its ring's together.
     const byStop = new Map();
-    spline.stops.forEach((stop, i) => byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + spline.centers[i][2 + k])));
-    const ringed = (spline.rings ?? []).filter(ring => ring).length;
+    spline.stops.forEach((stop, i) => stop >= 0 && byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + spline.centers[i][2 + k])));
+    const ringed = (spline.rings ?? []).filter((ring, i) => ring && !spline.held?.[i]).length;
     return [
         (spline.tension ? `In tension, ${state.tension}${state.tensionIn === "stops" ? " in the stops' scale" : state.tensionIn === "nearest" ? " over each stop's distance to its nearest stop" : ""}: U is K0(x) + ln(x / 2) + γ with x the tension times the distance, the linear part is a alone, and further from a stop than ${state.tensionIn === "nearest" ? `${(100 / state.tension).toPrecision(2)}% of the way to its nearest stop` : `${(100 / boxTension()).toPrecision(2)}% of the box's shorter side`} it's the harmonic model's skin. ` : "")
-            + (ringed ? `Each stop holds a disc: its point and a ring of points around it, ${spline.centers.length} places in all, and a stop's weights here are those of its places together. ` : "")
+            + (ringed ? `Each stop holds a disc: its point and a ring of points around it, ${spline.centers.length - (spline.held ?? []).filter(held => held).length} places in all, and a stop's weights here are those of its places together. ` : "")
+            + (spline.within?.added ? "The added points' weights aren't listed. " : "")
             + `The spline's coefficients, with the stops' center at ${center} and the farthest stop ${(100 * spline.scale).toFixed(1)}% of the shorter side from it:`,
         ["", ...labels].join("\t"),
         ...["a", "b", "c"].map((name, i) => row(name, spline.polynomial.slice(i * 4, i * 4 + 4))),
@@ -9634,11 +9795,17 @@ EXTRA.numbers = (view, readout) => {
         text += state.limit === "ease" ? " Eased into the stops' colors, component by component." : " Clamped to the stops' colors, component by component.";
     if (view.model === "series" && solvesWithin() && within)
         text += ` Solved within the stops' colors, component by component, at ${within.N} by ${within.N} samples: ${within.steps} steps, ${within.settled ? (within.steps >= WITHIN_MOST_STEPS ? "and stopped there" : "and settled") : `still settling, its two copies ${within.apart.toFixed(4)} apart`}. Between samples the table can be a little past them.`;
+    if (view.model === "spline" && state.limit === "within" && currentSpline().within) {
+        const { added, most, rounds, finished } = currentSpline().within;
+        text += added
+            ? ` Solved within the stops' colors, component by component, by ${added} added point${added === 1 ? "" : "s"}, the dark dots, ${most} at most for one component: each holds the spline at an end of the stops' range where it would have gone past. Found in ${rounds} round${rounds === 1 ? "" : "s"}${finished ? "" : ", and stopped there"}. It's within to ${WITHIN_SPLINE_TOLERANCE} of the range at the places looked at, a grid of ${WITHIN_SPLINE_GRID} to the box's shorter side, and can be a little more past between them.`
+            : " Solved within the stops' colors, which it was within already: no point is added.";
+    }
     if (view.model === "spline" && state.stops.length)
         text += "\n\n" + coefficientsText(viewSpline(currentSpline()));
     if (view.model === "series" && state.stops.length)
         text += "\n\n" + seriesText();
-    const most = (view.model === "spline" || view.model === "series") && state.stops.length >= 2 && !view.renderer.gradient?.limit && !(view.model === "series" && solvesWithin()) ? mostPast(view.model) : null;
+    const most = (view.model === "spline" || view.model === "series") && state.stops.length >= 2 && !view.renderer.gradient?.limit && !(view.model === "series" && solvesWithin()) && !(view.model === "spline" && state.limit === "within") ? mostPast(view.model) : null;
     if (most !== null)
         text += `\n\nWhatever the stops' colors were, it could be at most ${most < 0.0005 ? "0" : most.toFixed(3)} of their range past them in a component, anywhere in the box: half of what the sizes of the stops' shares add up to over 1, where that's most.`;
     if (view.model === "biharmonic")

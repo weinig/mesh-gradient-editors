@@ -84,6 +84,7 @@ it but the stops and their range. And it keeps what the thin plate spline was li
   picture, with bounds: here 11 to 38 rounds of the active set for most presets, each a solve of the plate, and
   14,000 sweeps of relaxation for "Two stops close together" where the active set didn't settle. "Stops on a
   line" didn't finish in 40,000. A renderer would want a multigrid that keeps the bounds, which this isn't.
+  `../added-points` finds it can be a sum per pixel after all: the spline with a few dozen points added.
 - **A box.** The plate is solved on a grid over the box with natural edges, so the box is in it as it is in the
   editors' biharmonic grid. In the whole plane the same problem has an answer too, which a grid can only
   approach.
