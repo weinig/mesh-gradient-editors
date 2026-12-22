@@ -7616,7 +7616,15 @@ document.addEventListener("keydown", event => {
 for (const space of SPACES)
     $("space").add(new Option(space, space));
 $("preset").add(new Option("Custom", ""));
-PRESETS.forEach((preset, index) => $("preset").add(new Option(preset.name, String(index))));
+PRESETS.forEach((preset, index) => {
+    // Presets with a `group`, which come together, are under its name.
+    let into = $("preset");
+    if (preset.group) {
+        into = into.lastElementChild?.label === preset.group ? into.lastElementChild : into.appendChild(document.createElement("optgroup"));
+        into.label = preset.group;
+    }
+    into.append(new Option(preset.name, String(index)));
+});
 
 function matchingPreset() {
     const describe = source => JSON.stringify([source.width, source.height, ...PRESET_KEYS.map(key => source[key])]);

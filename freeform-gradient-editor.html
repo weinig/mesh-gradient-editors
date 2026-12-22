@@ -5321,6 +5321,142 @@ const PRESETS = [
     },
 ];
 
+// MARK: - Presets to look at
+
+// `count` stops spread evenly over a disc, as a sunflower's seeds are, each a golden angle on from the last. `color` is
+// given how far around each is, in degrees, and how far out, from 0 to 1.
+function sunflower(cx, cy, r, count, color) {
+    return Array.from({ length: count }, (_, i) => {
+        const angle = i * Math.PI * (3 - Math.sqrt(5)), out = Math.sqrt((i + 0.5) / count);
+        return stop(cx + r * out * Math.cos(angle), cy + r * out * Math.sin(angle), color(angle * 180 / Math.PI, out));
+    });
+}
+
+// Pictures more than cases, in a group of their own under the others. The presets above are what prototypes/ measures
+// over, so these are kept apart from them.
+PRESETS.push(...[
+    {
+        name: "Aurora",
+        note: "A band of green under violet across a night sky. The dark stops along the top and bottom are what shape it: move one and the band bends. The shadowed average pulls it into separate glows, and the spline and the biharmonic models make its colors more vivid than the stops'.",
+        state: {
+            width: 720, height: 400,
+            stops: [
+                stop(0.04, 0.08, "#050b24"), stop(0.5, 0.04, "#0a1033"), stop(0.96, 0.1, "#070a22"),
+                stop(0.1, 0.55, "#1fd18b"), stop(0.34, 0.38, "#3cf2a6"), stop(0.6, 0.52, "#27c9a0"), stop(0.88, 0.34, "#5af0b8"),
+                stop(0.22, 0.2, "#5b3fa8"), stop(0.72, 0.22, "#8a4fd0"),
+                stop(0.06, 0.94, "#04121f"), stop(0.48, 0.9, "#062233"), stop(0.94, 0.88, "#04101d"),
+            ],
+        },
+    },
+    {
+        name: "First light",
+        note: "A horizon, from rows of stops that nearly match along each row and change from one to the next. The low sun is one pale stop between two orange ones. Every model has the rows; how smoothly they run between the stops is what tells the models apart.",
+        state: {
+            width: 720, height: 420,
+            stops: [
+                stop(0.1, 0.05, "#1d2b64"), stop(0.55, 0.03, "#22357a"), stop(0.95, 0.07, "#1a2558"),
+                stop(0.05, 0.38, "#6a5a9e"), stop(0.5, 0.36, "#c77d9b"), stop(0.95, 0.4, "#75609f"),
+                stop(0.12, 0.62, "#e58a6f"), stop(0.52, 0.62, "#fff0c2"), stop(0.9, 0.64, "#ee9068"),
+                stop(0.05, 0.92, "#23213f"), stop(0.5, 0.95, "#4a2f4d"), stop(0.95, 0.92, "#1f1d39"),
+            ],
+        },
+    },
+    {
+        name: "Silk",
+        note: "Light and dark by turns in slanting rows, like folds in cloth. A row reads as a fold because its stops are nearer each other than the next row's; set the rows closer and it breaks into beads, as it does in the harmonic model already.",
+        state: {
+            width: 600, height: 420,
+            stops: ["#7a2456", "#ffdbe9", "#8f2f66", "#ffe3ee"].flatMap((color, i) => [0.18, 0.12, 0, -0.06, -0.16].map((shift, j) =>
+                stop(Math.round(100 * (0.05 + 0.3 * i + shift)) / 100, 0.04 + 0.23 * j, color))).filter(({ p: [x] }) => x >= 0 && x <= 1),
+        },
+    },
+    {
+        name: "A lit ball",
+        note: "Shading a round thing with six stops: a highlight, the lit side, the dark side, and light come back up from below. The box is the ball's: it wants a border-radius of 50%.",
+        state: {
+            width: 480, height: 480,
+            stops: [
+                stop(0.34, 0.28, "#fff6e0"), stop(0.55, 0.5, "#ff8a3d"), stop(0.14, 0.6, "#f0702e"), stop(0.74, 0.14, "#e2602a"),
+                stop(0.8, 0.72, "#5a1430"), stop(0.52, 0.96, "#a8385a"),
+            ],
+        },
+    },
+    {
+        name: "Soap film",
+        note: "Pale hues that come round again, close together in lightness, so what shows is nearly hue alone. The models differ less here than anywhere, but for the harmonic one, which fades to the stops' average.",
+        state: {
+            width: 600, height: 420,
+            stops: [
+                stop(0.08, 0.1, "#ffd6e8"), stop(0.38, 0.14, "#c9f2ff"), stop(0.68, 0.06, "#fff3c4"), stop(0.95, 0.2, "#d9ccff"),
+                stop(0.2, 0.5, "#d5ffe0"), stop(0.52, 0.46, "#ffc9d9"), stop(0.8, 0.56, "#bfeaff"),
+                stop(0.05, 0.9, "#cfd4ff"), stop(0.36, 0.84, "#fff0b8"), stop(0.65, 0.92, "#d0ffe9"), stop(0.94, 0.88, "#ffd0f0"),
+            ],
+        },
+    },
+    {
+        name: "Pinwheel",
+        note: "Forty stops placed as a sunflower's seeds are, with hues that go once around the middle and twist as they go out. No stop is on a spiral arm; the arms are what the models make of the hues between.",
+        state: {
+            width: 500, height: 500,
+            stops: sunflower(0.5, 0.5, 0.56, 40, (around, out) => `oklch(0.75 0.14 ${Math.round((around + 400 * out) % 360)})`),
+        },
+    },
+    {
+        name: "Checkers",
+        note: "Two colors by turns, five by three. Nothing here says which way a color should join up, so each model shows its own habit: soft checks, spots, peaks, or colors past both.",
+        state: {
+            width: 600, height: 360,
+            stops: Array.from({ length: 15 }, (_, i) => stop((i % 5 + 0.5) / 5, (Math.floor(i / 5) + 0.5) / 3, i % 2 ? "#ffd23f" : "#3a0ca3")),
+        },
+    },
+    {
+        name: "An edge from pairs",
+        note: "There are no lines here, only points, but pairs of stops a short way apart, one each side of a curve, make an edge that's sharp where they are and soft between them. It's the hardest thing here for a model that carries slopes: the spline goes far past both colors, and the definition doesn't.",
+        state: {
+            width: 600, height: 400,
+            stops: [
+                ...[[0.08, 0.62], [0.29, 0.44], [0.5, 0.42], [0.71, 0.56], [0.92, 0.5]].flatMap(([x, y], i) => [
+                    stop(x, y - 0.035, ["#ff9e6d", "#ffb37a", "#ffc48c", "#ffb07a", "#ff9468"][i]), stop(x, y + 0.035, ["#16325c", "#1b3f70", "#20497f", "#1a3a69", "#142c52"][i]),
+                ]),
+                stop(0.5, 0.04, "#ffe8c7"), stop(0.5, 0.97, "#0a1730"),
+            ],
+        },
+    },
+    {
+        name: "Wide gamut",
+        note: "Five Display P3 colors, all more vivid than sRGB can be. Compare the settings of Out of gamut, and try Where it leaves the gamut.",
+        state: {
+            width: 600, height: 400,
+            stops: [
+                stop(0.1, 0.15, "color(display-p3 1 0 0.1)"), stop(0.88, 0.12, "color(display-p3 1 0.75 0)"),
+                stop(0.5, 0.45, "color(display-p3 1 0.1 0.8)"), stop(0.12, 0.88, "color(display-p3 0.2 0.1 1)"), stop(0.9, 0.85, "color(display-p3 0 1 0.35)"),
+            ],
+        },
+    },
+    {
+        name: "Smoke",
+        note: "One color at different alphas, over whatever is behind it: try each Backdrop.",
+        state: {
+            width: 600, height: 420,
+            stops: [
+                stop(0.5, 0.96, "#2b2d42"), stop(0.42, 0.68, "#2b2d42d9"), stop(0.6, 0.46, "#2b2d42a6"), stop(0.38, 0.26, "#2b2d4266"), stop(0.62, 0.08, "#2b2d4226"),
+                stop(0.08, 0.15, "#2b2d4200"), stop(0.12, 0.6, "#2b2d4200"), stop(0.92, 0.3, "#2b2d4200"), stop(0.88, 0.75, "#2b2d4200"),
+            ],
+        },
+    },
+    {
+        name: "Louder and quieter stops",
+        note: "Six stops alike but for their weights, which only the averages use: show the Weighted average and the Shadowed average. The pink stop's 2 makes it count as if it were four times as near, and the blue one's −2 as if it were four times as far. The other models draw them all the same.",
+        state: {
+            width: 600, height: 400,
+            stops: [
+                { ...stop(0.3, 0.35, "#ff2e88"), weight: 2 }, stop(0.7, 0.2, "#ffc93c"), { ...stop(0.72, 0.65, "#3a86ff"), weight: -2 },
+                stop(0.12, 0.85, "#22c1a4"), stop(0.45, 0.8, "#f5f1e8"), stop(0.93, 0.9, "#7b4bd6"),
+            ],
+        },
+    },
+].map(preset => ({ ...preset, group: "More to look at" })));
+
 const influenceAvailable = () => selection !== null && !!state.stops[selection];
 
 // What the shared code needs from this editor: which state a preset sets, which preset to start from, what to reset
@@ -9928,7 +10064,15 @@ document.addEventListener("keydown", event => {
 for (const space of SPACES)
     $("space").add(new Option(space, space));
 $("preset").add(new Option("Custom", ""));
-PRESETS.forEach((preset, index) => $("preset").add(new Option(preset.name, String(index))));
+PRESETS.forEach((preset, index) => {
+    // Presets with a `group`, which come together, are under its name.
+    let into = $("preset");
+    if (preset.group) {
+        into = into.lastElementChild?.label === preset.group ? into.lastElementChild : into.appendChild(document.createElement("optgroup"));
+        into.label = preset.group;
+    }
+    into.append(new Option(preset.name, String(index)));
+});
 
 function matchingPreset() {
     const describe = source => JSON.stringify([source.width, source.height, ...PRESET_KEYS.map(key => source[key])]);

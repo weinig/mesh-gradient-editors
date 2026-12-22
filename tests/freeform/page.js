@@ -31,6 +31,17 @@ test("seven boxes, the thin plate spline first, and the biharmonic grid, the sha
     t.equal(views.map(view => view.figure.querySelectorAll(".modelPros li").length).join(), "5,5,5,3,5,5,5", "each model's pros");
 });
 
+test("the presets to look at are a group of their own, and one of them sets weights", async t => {
+    const group = $("preset").querySelector("optgroup");
+    t.ok(group && [...group.children].every(option => PRESETS[option.value].group === group.label), "the group has its presets");
+    t.equal(group.children.length, PRESETS.filter(preset => preset.group).length, "all of them");
+    await preset("Louder and quieter stops");
+    t.equal(state.stops.map(stop => stop.weight).join(), "2,,-2,,,", "the weights");
+    t.equal($("preset").selectedOptions[0].textContent, "Louder and quieter stops", "the menu shows it");
+    await preset("Four stops");
+    t.ok(state.stops.every(stop => stop.weight === null), "and the next preset has none");
+});
+
 test("a preset's note shows when its info button is clicked", async t => {
     await preset("Three stops");
     t.ok(!shown("presetNote"), "the note is hidden to start with");
