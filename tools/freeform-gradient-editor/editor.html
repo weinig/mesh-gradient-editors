@@ -33,15 +33,16 @@
                     <input id="stopX" class="percent" type="number" step="1" title="Horizontal position as a percentage of the box's width. It can be outside the box."> % ×
                     <input id="stopY" class="percent" type="number" step="1" title="Vertical position as a percentage of the box's height. It can be outside the box."> %
                 </div>
-                <label for="stopWeight" title="How much the stop's color counts against the others', over or under 0. Each 1 makes it count as if it were twice as near. The averages alone use it.">Weight</label>
+                <label for="stopWeight" title="How much the stop's color counts against the others', over or under 0. Each 1 makes it count as if it were twice as near. The averages, the stand-in and the bounded biharmonic use it.">Weight</label>
                 <div class="value">
-                    <input id="stopWeight" class="percent" type="number" step="0.25" title="How much the stop's color counts against the others', over or under 0. Each 1 makes it count as if it were twice as near. The averages alone use it.">
-                    <span class="note">in the averages</span>
+                    <input id="stopWeight" class="percent" type="number" step="0.25" title="How much the stop's color counts against the others', over or under 0. Each 1 makes it count as if it were twice as near. The averages, the stand-in and the bounded biharmonic use it.">
+                    <span id="weightNote" class="note" hidden>no model shown uses it</span>
                 </div>
                 <label for="spread" title="How far the stop's color holds before it starts to blend. Drag the dashed circle to change it.">Spread</label>
                 <div class="value" id="spreadRow" title="How far the stop's color holds before it starts to blend. Drag the dashed circle to change it.">
                     <input id="spread" type="range" min="0" max="100" step="1">
                     <output id="spreadValue"></output>
+                    <span id="spreadNote" class="note" hidden>no model shown uses it</span>
                 </div>
             </fieldset>
         </section>

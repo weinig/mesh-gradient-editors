@@ -1,0 +1,109 @@
+<!doctype html><meta charset=utf-8><title>stand-in</title><body><p>Checks the shader against standin.js in double precision, then times it. It takes about ten seconds.</p><pre id=out>working</pre>
+<script src="standin.js"></script><script>
+const FULL=(N,R)=>`
+override W:u32; override H:u32; override ASPECT:f32;
+struct Stop{p:vec2f,w:f32,pad:f32,c:vec4f}
+@group(0)@binding(0) var<storage,read> S:array<Stop,${N}>;
+@group(0)@binding(1) var<storage,read_write> O:array<vec4f>;
+const N=${N}u; const BETA=1.2; const MU=0.2; const P=4.0;
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g:vec3u){
+  if(g.x>=W||g.y>=H){return;}
+  let x=vec2f((f32(g.x)+.5)/f32(W)*ASPECT,(f32(g.y)+.5)/f32(H));
+  var d:array<f32,N>; var near=1e9; for(var i=0u;i<N;i++){d[i]=max(distance(x,S[i].p),1e-6);near=min(near,d[i]);}
+  // lengths in units of the nearest stop's distance, so nothing over- or underflows
+  var soft=0.0; for(var i=0u;i<N;i++){let r=near/d[i];soft+=r*r*r*r;} let v=pow(soft,-0.25);
+  let h=MU*pow(v,BETA);
+  var U:array<f32,N>; var lq:array<f32,N>; var top=-1e9;
+  for(var i=0u;i<N;i++){U[i]=pow(d[i]/near,BETA);lq[i]=P*(S[i].w*0.6931472-log(d[i]/near));top=max(top,lq[i]);}
+  // K(i,j): how alike the ways to stops i and j are, seen from here
+  var K:array<array<f32,N>,N>;
+  for(var i=0u;i<N;i++){for(var j=0u;j<=i;j++){let k=U[i]+U[j]-pow(distance(S[i].p,S[j].p)/near+1e-20,BETA);K[i][j]=k;K[j][i]=k;}}
+  var ls:array<f32,N>; var s:array<f32,N>; var t=0.0; for(var i=0u;i<N;i++){lq[i]=max(lq[i]-top,-60.0);t+=exp(lq[i]);} for(var i=0u;i<N;i++){lq[i]-=log(t);ls[i]=lq[i];s[i]=exp(ls[i]);}
+  for(var round=0;round<${R};round++){
+    // Newton in the shares' logs: (h I + 2 r K r) y = -r g, r = sqrt(s), with the shares still adding to 1
+    var L:array<array<f32,N>,N>; var a:array<f32,N>; var b:array<f32,N>;
+    for(var i=0u;i<N;i++){var ks=0.0;for(var j=0u;j<N;j++){ks+=K[i][j]*s[j];}let r=sqrt(s[i]);a[i]=-r*(2.0*ks+h*(ls[i]-lq[i]));b[i]=r;}
+    for(var i=0u;i<N;i++){for(var j=0u;j<=i;j++){var m=2.0*b[i]*b[j]*K[i][j];if(i==j){m+=h;}for(var k=0u;k<j;k++){m-=L[i][k]*L[j][k];}if(i==j){L[i][i]=sqrt(max(m,h*1e-3));}else{L[i][j]=m/L[j][j];}}}
+    var y:array<f32,N>; var z:array<f32,N>;
+    for(var i=0u;i<N;i++){var m=a[i];var q=b[i];for(var k=0u;k<i;k++){m-=L[i][k]*y[k];q-=L[i][k]*z[k];}y[i]=m/L[i][i];z[i]=q/L[i][i];}
+    for(var e=N;e>0u;e--){let i=e-1u;var m=y[i];var q=z[i];for(var k=i+1u;k<N;k++){m-=L[k][i]*y[k];q-=L[k][i]*z[k];}y[i]=m/L[i][i];z[i]=q/L[i][i];}
+    var by=0.0;var bz=0.0;for(var i=0u;i<N;i++){by+=b[i]*y[i];bz+=b[i]*z[i];}let nu=by/bz;
+    t=0.0;for(var i=0u;i<N;i++){let step=(y[i]-nu*z[i])/max(b[i],1e-15);ls[i]+=clamp(step,-3.0,3.0);}
+    top=-1e9;for(var i=0u;i<N;i++){top=max(top,ls[i]);}for(var i=0u;i<N;i++){ls[i]-=top;t+=exp(ls[i]);}for(var i=0u;i<N;i++){ls[i]-=log(t);s[i]=exp(ls[i]);}
+  }
+  var c=vec4f(0);for(var i=0u;i<N;i++){c+=s[i]*S[i].c;} O[g.y*W+g.x]=c;
+}`;
+// The same answer, faster. Each round solves only the stops with a share over 0.0003 together, M of them at most, and
+// moves the rest one by one. It starts from the average with no weights, which strong weights need, and stops when
+// nothing moves. The distances between the stops come in a table.
+const FEW=(N,R,M)=>`
+override W:u32; override H:u32; override ASPECT:f32;
+struct Stop{p:vec2f,w:f32,pad:f32,c:vec4f}
+@group(0)@binding(0) var<storage,read> S:array<Stop,${N}>;
+@group(0)@binding(1) var<storage,read_write> O:array<vec4f>;
+@group(0)@binding(2) var<storage,read> D:array<f32,${N*N}>;
+const N=${N}u; const M=${Math.min(M,N)}u; const BETA=1.2; const MU=0.2; const P=4.0;
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g:vec3u){
+  if(g.x>=W||g.y>=H){return;}
+  let x=vec2f((f32(g.x)+.5)/f32(W)*ASPECT,(f32(g.y)+.5)/f32(H));
+  var ld:array<f32,N>; var near=1e9; for(var i=0u;i<N;i++){let e=x-S[i].p;ld[i]=0.5*log(max(dot(e,e),1e-12));near=min(near,ld[i]);}
+  let scale=exp(-BETA*near);
+  var soft=0.0; for(var i=0u;i<N;i++){soft+=exp(4.0*(near-ld[i]));} let h=MU*pow(soft,-0.25*BETA);
+  var U:array<f32,N>; var lq:array<f32,N>; var top=-1e9;
+  for(var i=0u;i<N;i++){U[i]=exp(BETA*(ld[i]-near));lq[i]=P*(S[i].w*0.6931472-(ld[i]-near));top=max(top,lq[i]);}
+  var s:array<f32,N>; var t=0.0; for(var i=0u;i<N;i++){lq[i]=max(lq[i]-top,-60.0);t+=exp(lq[i]);}
+  let lt=log(t); var ls:array<f32,N>; top=-1e9; for(var i=0u;i<N;i++){lq[i]-=lt;ls[i]=P*(near-ld[i]);top=max(top,ls[i]);} t=0.0;for(var i=0u;i<N;i++){ls[i]=max(ls[i]-top,-60.0);t+=exp(ls[i]);} let l0=log(t);for(var i=0u;i<N;i++){ls[i]-=l0;s[i]=exp(ls[i]);}
+  for(var round=0;round<${R};round++){
+    // the stops with the most share, and what each stop's log share is pulled by
+    var who:array<u32,M>; var much:array<f32,M>; var m=0u; var grad:array<f32,N>; var su=0.0;
+    for(var i=0u;i<N;i++){su+=s[i]*U[i];}
+    for(var i=0u;i<N;i++){var ds=0.0;for(var j=0u;j<N;j++){ds+=D[i*N+j]*s[j];}grad[i]=2.0*(U[i]+su-ds*scale)+h*(ls[i]-lq[i]);
+      if(s[i]>3e-4&&(m<M||s[i]>much[m-1u])){var k=m;if(m<M){m++;}else{k=M-1u;}for(;k>0u&&much[k-1u]<s[i];k--){who[k]=who[k-1u];much[k]=much[k-1u];}who[k]=i;much[k]=s[i];}}
+    var L:array<f32,${Math.min(M,N)*(Math.min(M,N)+1)/2}>; var y:array<f32,M>; var z:array<f32,M>; var b:array<f32,M>;
+    for(var i=0u;i<m;i++){let wi=who[i];b[i]=sqrt(much[i]);let ri=i*(i+1u)/2u;y[i]=-b[i]*grad[wi];z[i]=b[i];
+      for(var j=0u;j<=i;j++){let rj=j*(j+1u)/2u;var v=2.0*b[i]*b[j]*(U[wi]+U[who[j]]-D[wi*N+who[j]]*scale);if(i==j){v+=h;}
+        for(var k=0u;k<j;k++){v-=L[ri+k]*L[rj+k];}
+        if(i==j){v=sqrt(max(v,h*1e-3));L[ri+i]=v;for(var k=0u;k<i;k++){y[i]-=L[ri+k]*y[k];z[i]-=L[ri+k]*z[k];}y[i]/=v;z[i]/=v;}else{L[ri+j]=v/L[rj+j];}}}
+    for(var e=m;e>0u;e--){let i=e-1u;for(var k=i+1u;k<m;k++){let l=L[k*(k+1u)/2u+i];y[i]-=l*y[k];z[i]-=l*z[k];}let l=L[i*(i+1u)/2u+i];y[i]/=l;z[i]/=l;}
+    // the rest alone, each with its own part of the matrix
+    var by=0.0;var bz=0.0;for(var i=0u;i<m;i++){by+=b[i]*y[i];bz+=b[i]*z[i];}
+    var stepped:array<bool,N>;for(var i=0u;i<m;i++){stepped[who[i]]=true;}
+    for(var i=0u;i<N;i++){if(!stepped[i]){let o=s[i]/(h+4.0*s[i]*U[i]*f32(N));by-=grad[i]*o;bz+=o;}}
+    let nu=by/bz; var most=0.0;
+    for(var i=0u;i<m;i++){let d=clamp((y[i]-nu*z[i])/b[i],-3.0,3.0);ls[who[i]]+=d;most=max(most,abs(d)*b[i]);}
+    for(var i=0u;i<N;i++){if(!stepped[i]){let d=clamp(-(grad[i]+nu)/(h+4.0*s[i]*U[i]*f32(N)),-20.0,3.0);ls[i]+=d;most=max(most,abs(d)*sqrt(s[i]));}}
+    top=-1e9;t=0.0;for(var i=0u;i<N;i++){top=max(top,ls[i]);}for(var i=0u;i<N;i++){ls[i]-=top;t+=exp(ls[i]);}let ln=log(t);for(var i=0u;i<N;i++){ls[i]-=ln;s[i]=exp(ls[i]);}
+    if(most<5e-4){break;}
+  }
+  var c=vec4f(0);for(var i=0u;i<N;i++){c+=s[i]*S[i].c;} O[g.y*W+g.x]=c;
+}`;
+let dev;async function gpu(){if(!dev){const a=await navigator.gpu.requestAdapter();dev=await a.requestDevice({requiredFeatures:a.features.has("timestamp-query")?["timestamp-query"]:[]});dev.onuncapturederror=e=>{window.err=e.error.message;};}return dev;}
+async function run(S,C,w,W,H,R,times=1,M=0){const d=await gpu(),N=S.length,data=new Float32Array(N*8);S.forEach((p,i)=>data.set([p[0],p[1],w?w[i]:0,0,...C[i]],i*8));
+ const sb=d.createBuffer({size:data.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}),ob=d.createBuffer({size:W*H*16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC}),rb=d.createBuffer({size:W*H*16,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});d.queue.writeBuffer(sb,0,data);const db=d.createBuffer({size:4*N*N,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});d.queue.writeBuffer(db,0,new Float32Array(S.flatMap(a=>S.map(b=>Math.hypot(a[0]-b[0],a[1]-b[1])**1.2))));
+ const pl=await d.createComputePipelineAsync({layout:"auto",compute:{module:d.createShaderModule({code:M?FEW(N,R,M):FULL(N,R)}),entryPoint:"main",constants:{W,H,ASPECT:1.5}}}),bg=d.createBindGroup({layout:pl.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:sb}},{binding:1,resource:{buffer:ob}},...(M?[{binding:2,resource:{buffer:db}}]:[])]});
+ const ts=d.features.has("timestamp-query"),qs=ts&&d.createQuerySet({type:"timestamp",count:2}),qb=ts&&d.createBuffer({size:16,usage:GPUBufferUsage.QUERY_RESOLVE|GPUBufferUsage.COPY_SRC}),qr=ts&&d.createBuffer({size:16,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});let best=1e9;
+ for(let n=0;n<times;++n){const e=d.createCommandEncoder(),p=e.beginComputePass(ts?{timestampWrites:{querySet:qs,beginningOfPassWriteIndex:0,endOfPassWriteIndex:1}}:{});p.setPipeline(pl);p.setBindGroup(0,bg);p.dispatchWorkgroups(Math.ceil(W/8),Math.ceil(H/8));p.end();if(ts){e.resolveQuerySet(qs,0,2,qb,0);e.copyBufferToBuffer(qb,0,qr,0,16);}const t0=performance.now();d.queue.submit([e.finish()]);await d.queue.onSubmittedWorkDone();let ms=performance.now()-t0;if(ts){await qr.mapAsync(1);const q=new BigUint64Array(qr.getMappedRange());ms=Number(q[1]-q[0])/1e6;qr.unmap();}best=Math.min(best,ms);}
+ const e=d.createCommandEncoder();e.copyBufferToBuffer(ob,0,rb,0,W*H*16);d.queue.submit([e.finish()]);await rb.mapAsync(1);const out=new Float32Array(rb.getMappedRange().slice(0));return {ms:best,out,ts};}
+let sd=5;const rnd=()=>{sd=(sd*1103515245+12345)%2147483648;return sd/2147483648;};
+function make(n,twin){const S=[],C=[];for(let i=0;i<n;++i){S.push([rnd()*1.5,rnd()]);C.push([rnd(),rnd(),rnd(),1]);}if(twin)S[1]=[S[0][0]+.002,S[0][1]];return [S,C];}
+// Scaling a small drawing up with Catmull and Rom's cubic, 16 texels a pixel.
+const UP=(w,h,W,H)=>`@group(0)@binding(0) var<storage,read> I:array<vec4f>;@group(0)@binding(1) var<storage,read_write> O:array<vec4f>;
+fn c(t:f32)->vec4f{let u=t*t;let v=u*t;return vec4f(-t+2.0*u-v,2.0-5.0*u+3.0*v,t+4.0*u-3.0*v,v-u)*0.5;}
+@compute @workgroup_size(8,8) fn main(@builtin(global_invocation_id) g:vec3u){if(g.x>=${W}u||g.y>=${H}u){return;}
+ let p=(vec2f(g.xy)+.5)*vec2f(${w}.0/${W}.0,${h}.0/${H}.0)-.5;let b=floor(p);let x=c(p.x-b.x);let y=c(p.y-b.y);var s=vec4f(0);
+ for(var j=0;j<4;j++){for(var i=0;i<4;i++){let q=clamp(vec2i(b)+vec2i(i-1,j-1),vec2i(0),vec2i(${w-1},${h-1}));s+=I[q.y*${w}+q.x]*x[i]*y[j];}}O[g.y*${W}u+g.x]=s;}`;
+async function scaling(w,h,W=2048,H=1366){const d=await gpu();if(!d.features.has("timestamp-query"))return NaN;const U=GPUBufferUsage,a=d.createBuffer({size:w*h*16,usage:U.STORAGE}),b=d.createBuffer({size:W*H*16,usage:U.STORAGE}),q=d.createQuerySet({type:"timestamp",count:2}),qb=d.createBuffer({size:16,usage:U.QUERY_RESOLVE|U.COPY_SRC}),qr=d.createBuffer({size:16,usage:U.MAP_READ|U.COPY_DST}),pl=d.createComputePipeline({layout:"auto",compute:{module:d.createShaderModule({code:UP(w,h,W,H)}),entryPoint:"main"}}),g=d.createBindGroup({layout:pl.getBindGroupLayout(0),entries:[a,b].map((buffer,binding)=>({binding,resource:{buffer}}))});let best=1e9;
+ for(let n=0;n<20;++n){const e=d.createCommandEncoder(),p=e.beginComputePass({timestampWrites:{querySet:q,beginningOfPassWriteIndex:0,endOfPassWriteIndex:1}});p.setPipeline(pl);p.setBindGroup(0,g);p.dispatchWorkgroups(W/8,Math.ceil(H/8));p.end();e.resolveQuerySet(q,0,2,qb,0);e.copyBufferToBuffer(qb,0,qr,0,16);d.queue.submit([e.finish()]);await qr.mapAsync(1);const t=new BigUint64Array(qr.getMappedRange());best=Math.min(best,Number(t[1]-t[0])/1e6);qr.unmap();}return best;}
+const RING=n=>Array.from({length:n},(_,i)=>[.75+.4*Math.cos(2*Math.PI*i/n),.5+.4*Math.sin(2*Math.PI*i/n)]);
+const KINDS={"8":()=>make(8),"16":()=>make(16),"32":()=>make(32),"16, two 0.002 apart":()=>make(16,true),"16, weights -1 to 1":()=>[...make(16),1],"16, weights -8 to 8":()=>[...make(16),8],
+ "ring of 16":()=>[RING(16),make(16)[1]],"ring of 32":()=>[RING(32),make(32)[1]],"16 in a clump":()=>{const [S,C]=make(16);return [S.map((p,i)=>i<12?[.7+p[0]*.06,.5+p[1]*.06]:p),C];}};
+const REF={};
+async function accuracy(Ms,Rs){const lines=[];for(const kind in KINDS){for(const M of Ms){const row=[];for(const R of Rs){let most=0,sum=0,cnt=0,bad=0;sd=5;for(let g=0;g<2;++g){const [S,C,wt]=KINDS[kind](),w=wt?S.map((_,i)=>(i%3-1)*wt):null;
+   const ref=REF[kind+g]??=(()=>{const f=standIn(S,{weights:w}),r=[];for(let j=0;j<32;++j)for(let i=0;i<48;++i){const s=f((i+.5)/48*1.5,(j+.5)/32);for(let k=0;k<3;++k)r.push(s.reduce((a,v,q)=>a+v*C[q][k],0));}return r;})();
+   const {out}=await run(S,C,w,48,32,R,1,M);ref.forEach((v,n)=>{const o=Math.abs(v-out[Math.floor(n/3)*4+n%3]);if(!(o<1e9))++bad;else{most=Math.max(most,o);sum+=o;++cnt;}});}row.push(R+": "+most.toFixed(4)+(bad?" NaN "+bad:""));}
+  lines.push(kind+" | "+(M?"few "+M:"full")+" | "+row.join(" | "));}}return lines.join("\n")+"\n"+(window.err||"");}
+async function speed(R,Ms,ns=[4,8,16,32]){const lines=[];for(const n of ns)for(const M of Ms){sd=9;const [S,C]=make(n),row=[];for(const [W,H] of [[256,171],[512,342],[2048,1366]]){if(!M&&n>16&&W>512)continue;row.push(W+": "+(await run(S,C,null,W,H,R,W>1000?4:20,M)).ms.toFixed(2));}lines.push(n+" stops, "+(M?"few "+M:"full")+": "+row.join(" | "));}return lines.join("\n")+"\n"+(window.err||"");}
+(async()=>{out.textContent="How far off at most, by rounds: all the stops together, then only those that matter\n"+await accuracy([0,32],[8,12]);
+ out.textContent+="\nMilliseconds, by the width drawn\n"+await speed(12,[0,32]);
+ out.textContent+="\nScaling up to 2048 by 1366: from 256 "+(await scaling(256,171)).toFixed(2)+", from 512 "+(await scaling(512,342)).toFixed(2)+"\ndone";})();
+</script>
