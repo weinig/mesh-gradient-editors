@@ -419,6 +419,7 @@ input.percent { width: 64px; }
                 <button data-model="biharmonic">Biharmonic grid</button>
                 <button data-model="harmonic">Harmonic grid</button>
                 <button data-model="average">Weighted average</button>
+                <button data-model="shadowed">Shadowed average</button>
             </div>
             <button id="aboutButton" title="Show how each model works, its pros and cons, where it comes from, and what a spec would need, under each box.">About the models</button>
         </div>
@@ -517,6 +518,28 @@ input.percent { width: 64px; }
                     <canvas class="overlay"></canvas>
                 </div>
                 <figcaption><b>Weighted average</b><span class="note">An average of the stops' colors, each weighted by how near it is: a formula that can't overshoot, but flat at every stop, with no slope carried past them.</span></figcaption>
+                <p class="numbers note" hidden></p>
+                <canvas class="plot" hidden></canvas>
+                <canvas class="sheet" hidden></canvas>
+                <div class="modelAbout" hidden>
+                    <h4>How it works</h4>
+                    <p class="note modelNote"></p>
+                    <h4>Pros</h4>
+                    <ul class="note modelPros"></ul>
+                    <h4>Cons</h4>
+                    <ul class="note modelCons"></ul>
+                    <h4>Where it comes from</h4>
+                    <p class="note modelSource"></p>
+                    <h4>What a spec would need</h4>
+                    <p class="note modelSpec"></p>
+                </div>
+            </figure>
+            <figure class="view" data-model="shadowed">
+                <div class="stage checkerboard">
+                    <canvas class="gpu"></canvas>
+                    <canvas class="overlay"></canvas>
+                </div>
+                <figcaption><b>Shadowed average</b><span class="note">The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, has nothing to solve, and takes a weight for each stop.</span></figcaption>
                 <p class="numbers note" hidden></p>
                 <canvas class="plot" hidden></canvas>
                 <canvas class="sheet" hidden></canvas>
@@ -734,6 +757,11 @@ input.percent { width: 64px; }
                     <input id="stopX" class="percent" type="number" step="1" title="Horizontal position as a percentage of the box's width. It can be outside the box."> % ×
                     <input id="stopY" class="percent" type="number" step="1" title="Vertical position as a percentage of the box's height. It can be outside the box."> %
                 </div>
+                <label for="stopWeight" title="How much the stop's color counts against the others', over or under 0. Each 1 makes it count as if it were twice as near. The averages alone use it.">Weight</label>
+                <div class="value">
+                    <input id="stopWeight" class="percent" type="number" step="0.25" title="How much the stop's color counts against the others', over or under 0. Each 1 makes it count as if it were twice as near. The averages alone use it.">
+                    <span class="note">in the averages</span>
+                </div>
                 <label for="spread" title="How far the stop's color holds before it starts to blend. Drag the dashed circle to change it.">Spread</label>
                 <div class="value" id="spreadRow" title="How far the stop's color holds before it starts to blend. Drag the dashed circle to change it.">
                     <input id="spread" type="range" min="0" max="100" step="1">
@@ -850,7 +878,7 @@ input.percent { width: 64px; }
             </div>
             <div id="panelNotes" hidden>
                 <p id="crossSectionNote" class="note"><b>Cross-section.</b> The color's red, green and blue along the dashed line from A to B, as encoded sRGB before it's clipped. Where they go past 0 or 1, in the shaded bands, the color is clipped. The bars along the bottom show how firmly the stops hold each point. <span id="sectionDrag"></span></p>
-                <p id="sheetNote" class="note"><b>3D.</b> One component as a height over the box. The thin plate spline is a stiff sheet through the stops that runs on past the box. The biharmonic model is the same sheet ending at the box's edges, as a series of cosines or solved on a grid, and the harmonic model is a membrane pinned at the stops: it rises to a sharp peak or dips to a pit at each one. The weighted average is neither: it's level at each stop and never above the highest or below the lowest. Drag to turn it.</p>
+                <p id="sheetNote" class="note"><b>3D.</b> One component as a height over the box. The thin plate spline is a stiff sheet through the stops that runs on past the box. The biharmonic model is the same sheet ending at the box's edges, as a series of cosines or solved on a grid, and the harmonic model is a membrane pinned at the stops: it rises to a sharp peak or dips to a pit at each one. The averages are neither: they're level at each stop and never above the highest or below the lowest. Drag to turn it.</p>
                 <p id="numbersNote" class="note"><b>Numbers.</b> Under each box: its grid, how many texels the stops hold, how much of it is outside the gamut and how far, and its range of lightness.</p>
             </div>
         </section>
@@ -5097,7 +5125,7 @@ const EXTRA = {};
 
 // Stops hold colors at points. A stop's position is a fraction of the box, 0 to 1 across and down, and can be outside
 // it; its spread is a percentage. Its weight is the optional number CSS has after a stop's position,
-// which nothing uses yet.
+// any at all, null for none, which is 0: the averages use it.
 let state = null;
 
 const stop = (x, y, color, spread = 0) => ({ p: [x, y], color, spread, weight: null });
@@ -7087,41 +7115,115 @@ const AVERAGE_POWERS = [1, 2, 3, 4];
 
 // The stops as the average takes them: each its place, in units of the box's shorter side, then its color. Where
 // stops share a place, the last one is used.
-function averageCenters(colors) {
+function averageCenters(colors, model) {
     const [sx, sy] = boxScale();
-    const centers = [];
+    const centers = [], pulls = [];
     state.stops.forEach((stop, i) => {
         const position = [stop.p[0] * sx, stop.p[1] * sy];
         const existing = centers.findIndex(center => center[0] === position[0] && center[1] === position[1]);
-        if (existing >= 0)
+        if (existing >= 0) {
             centers.splice(existing, 1);
+            pulls.splice(existing, 1);
+        }
         centers.push([...position, ...colors[i]]);
+        pulls.push(stopPull(stop));
     });
-    return { boxScale: [sx, sy], power: state.power, centers };
+    return { boxScale: [sx, sy], power: model === "shadowed" ? 0 : state.power, centers, pulls };
 }
 
+// The shadowed average, which is the weighted average looking out from each point: in every direction, the nearer
+// stops hide the ones behind them. In direction e a stop at distance r, an angle a off it, counts as c = max(cos a, 0)
+// / r, times its pull. 1 / (2c) is how far the point's own cell in the Voronoi diagram of the stops would reach that
+// way before it met that stop's, so the stop with the most is the one the cell meets. The stops share a direction by
+// c^q, and a direction counts for (Σ c^q)^(s / q), by its nearest stop; the color is the average over all of them.
+//
+// Nothing is solved: it's a sum for each pixel. The shares are all positive, so every color is a mix of the stops'.
+// Going into a stop its share goes to 1 as r^s goes to 0, so it has its color exactly and with s over 1 is level
+// there. q is how sharply a stop hides what's behind it. The power takes 0 to mean this average. The directions are
+// even around the circle, half of them the others' opposites, and 32 are within 0.002 of any more.
+const SHADOW_SHARPNESS = 8, SHADOW_FALLOFF = 1.5, SHADOW_DIRECTIONS = 32;
+
+// What a stop's weight multiplies its nearness by: each 1 makes the stop count as if it were twice as near, and each
+// −1 half. 0 is no weight. Whatever it is, the stop has its own color at its point, and far enough under 0 the
+// gradient is the one without the stop.
+const stopPull = stop => 2 ** clamp(stop.weight ?? 0, -40, 40);
+
 // The average's color at a point, 0 to 1 across and down the box: premultiplied, in the interpolation space.
-function averageColor({ boxScale: [sx, sy], power, centers }, p) {
+function averageColor({ boxScale: [sx, sy], power, centers, pulls }, p) {
+    const offsets = centers.map(([x, y]) => [x - p[0] * sx, y - p[1] * sy]);
+    const squares = offsets.map(([x, y]) => Math.max(x * x + y * y, 1e-12));
+    // Every nearness is taken over the greatest, which changes no share and keeps the powers in range.
+    const nearest = Math.max(...squares.map((square, i) => pulls[i] / Math.sqrt(square)));
     const color = [0, 0, 0, 0];
     let total = 0;
-    for (const [x, y, ...stop] of centers) {
-        const weight = Math.max((p[0] * sx - x) ** 2 + (p[1] * sy - y) ** 2, 1e-12) ** (-power / 2);
-        stop.forEach((v, k) => color[k] += weight * v);
-        total += weight;
+    const add = (shares, by) => shares.forEach((share, i) => {
+        for (let k = 0; k < 4; ++k)
+            color[k] += by * share * centers[i][2 + k];
+        total += by * share;
+    });
+    if (power) {
+        add(squares.map((square, i) => (pulls[i] / Math.sqrt(square) / nearest) ** power), 1);
+    } else {
+        for (let d = 0; d < SHADOW_DIRECTIONS; ++d) {
+            const angle = 2 * Math.PI * (d + 0.5) / SHADOW_DIRECTIONS, x = Math.cos(angle), y = Math.sin(angle);
+            const shares = offsets.map((offset, i) => Math.max(0, (offset[0] * x + offset[1] * y) / squares[i] * pulls[i] / nearest) ** SHADOW_SHARPNESS);
+            const sum = shares.reduce((a, b) => a + b, 0);
+            if (sum > 0)
+                add(shares, sum ** (SHADOW_FALLOFF / SHADOW_SHARPNESS - 1));
+        }
+        // At a stop itself no direction points to it.
+        const at = squares.findIndex(square => square <= 1e-12);
+        if (at >= 0)
+            return centers[at].slice(2);
     }
     return total ? color.map(v => v / total) : color;
 }
 
 // The average's color at a point in units of the box's shorter side. `uniforms` and `centers` name a shader's own.
+// Each direction is taken with its opposite: a stop is on one side or the other.
 const averageShader = (uniforms, centers) => `
+const shadowDirections = array<vec2f, ${SHADOW_DIRECTIONS / 2}>(${Array.from({ length: SHADOW_DIRECTIONS / 2 }, (_, d) => 2 * Math.PI * (d + 0.5) / SHADOW_DIRECTIONS).map(angle => `vec2f(${Math.cos(angle).toFixed(8)}, ${Math.sin(angle).toFixed(8)})`).join(", ")});
+
 fn averageColor(p: vec2f) -> vec4f {
+    var nearest = 0.0;
+    for (var i = 0u; i < ${uniforms}.count; i++) {
+        let offset = ${centers}[i].position - p;
+        let square = dot(offset, offset);
+        if (square <= 1e-12) {
+            return ${centers}[i].color;
+        }
+        nearest = max(nearest, ${centers}[i].pull * inverseSqrt(square));
+    }
     var color = vec4f(0.0);
     var total = 0.0;
-    for (var i = 0u; i < ${uniforms}.count; i++) {
-        let offset = p - ${centers}[i].position;
-        let weight = pow(max(dot(offset, offset), 1e-12), -0.5 * ${uniforms}.power);
-        color += ${centers}[i].color * weight;
-        total += weight;
+    if (${uniforms}.power > 0.0) {
+        for (var i = 0u; i < ${uniforms}.count; i++) {
+            let offset = ${centers}[i].position - p;
+            let share = pow(${centers}[i].pull * inverseSqrt(dot(offset, offset)) / nearest, ${uniforms}.power);
+            color += ${centers}[i].color * share;
+            total += share;
+        }
+        return color / total;
+    }
+    for (var d = 0u; d < ${SHADOW_DIRECTIONS / 2}u; d++) {
+        let direction = shadowDirections[d];
+        var ahead = vec4f(0.0);
+        var behind = vec4f(0.0);
+        var sums = vec2f(0.0);
+        for (var i = 0u; i < ${uniforms}.count; i++) {
+            let offset = ${centers}[i].position - p;
+            let near = dot(offset, direction) / dot(offset, offset) * (${centers}[i].pull / nearest);
+            let near2 = near * near;
+            let near4 = near2 * near2;
+            let share = near4 * near4;
+            let side = select(vec2f(0.0, share), vec2f(share, 0.0), near > 0.0);
+            ahead += ${centers}[i].color * side.x;
+            behind += ${centers}[i].color * side.y;
+            sums += side;
+        }
+        let by = select(vec2f(0.0), pow(max(sums, vec2f(1e-37)), vec2f(${(SHADOW_FALLOFF / SHADOW_SHARPNESS - 1).toFixed(6)})), sums > vec2f(1e-37));
+        color += ahead * by.x + behind * by.y;
+        total += dot(sums, by);
     }
     return color / total;
 }
@@ -7138,6 +7240,7 @@ struct Average {
 }
 struct AverageCenter {
     position: vec2f,
+    pull: f32,
     color: vec4f,
 }
 @group(0) @binding(0) var<uniform> average: Average;
@@ -7165,6 +7268,7 @@ struct AveragePixel {
 }
 struct AveragePixelCenter {
     position: vec2f,
+    pull: f32,
     color: vec4f,
 }
 @group(0) @binding(30) var<uniform> averagePixel: AveragePixel;
@@ -7233,14 +7337,14 @@ class AverageRenderer extends WebGPUFreeformGradientRenderer {
         if (gradient.isEmpty) {
             this.fill(levels[0], [0, 0, 0, 0]);
         } else {
-            const { boxScale, power, centers } = gradient.average;
+            const { boxScale, power, centers, pulls } = gradient.average;
             const uniforms = new ArrayBuffer(32);
             new Float32Array(uniforms, 0, 7).set([...(gradient.window ?? [0, 0, 1, 1]), ...boxScale, power]);
             new Uint32Array(uniforms, 28, 1)[0] = centers.length;
             device.queue.writeBuffer(this.averageUniforms, 0, uniforms);
-            // A center is its position, then its color from a multiple of 16 bytes.
+            // A center is its position and its pull, then its color from a multiple of 16 bytes.
             const packed = new Float32Array(Math.max(1, centers.length) * 8);
-            centers.forEach(([x, y, ...color], i) => packed.set([x, y, 0, 0, ...color], i * 8));
+            centers.forEach(([x, y, ...color], i) => packed.set([x, y, pulls[i], 0, ...color], i * 8));
             this.centerBuffer = this.storageBuffer(this.centerBuffer, packed);
             for (let index = 0; index < levels.length; index++) {
                 const level = levels[index];
@@ -7263,6 +7367,7 @@ class AverageRenderer extends WebGPUFreeformGradientRenderer {
     }
 }
 MODEL_RENDERERS.average = AverageRenderer;
+MODEL_RENDERERS.shadowed = AverageRenderer;
 
 // MARK: - Stops to the renderer
 
@@ -7365,14 +7470,15 @@ const PART_VIEWS = ["plane", "term", "partial", "seriesTerm"];
 
 // Whether the series' box shows something of its own in place of the gradient: its table, or the box among its
 // mirror images. Stops aren't edited there.
+const isAverage = model => model === "average" || model === "shadowed";
 const seriesShows = view => view.model === "series" && (state.view === "table" || state.view === "mirror") ? state.view : null;
 
 // The gradient as MeshShader2's renderer takes it: each stop a point, held out to its spread. The thin plate
-// spline, the cosine series and the weighted average have the stops' points alone, and what's made from them.
+// spline, the cosine series and the averages have the stops' points alone, and what's made from them.
 function gradientData(model, influence = false) {
     // For the influence, the selected stop is 1 and the others 0, in srgb-linear.
     const colors = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : stopColors();
-    const formula = model === "spline" || model === "series" || model === "average";
+    const formula = model === "spline" || model === "series" || isAverage(model);
     const points = [];
     state.stops.forEach((stop, i) => points.push(...colors[i], ...(model === "series" ? seriesPoint(stop) : stop.p), formula ? 0 : spreadRadius(stop), 0));
     const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
@@ -7384,7 +7490,7 @@ function gradientData(model, influence = false) {
         isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
         isOpaque: colors.every(c => c[3] >= 1),
         ...(model === "spline" ? { spline: rendererSpline(colors, influence), perPixel, limit } : {}),
-        ...(model === "average" ? { average: averageCenters(colors), perPixel } : {}),
+        ...(isAverage(model) ? { average: averageCenters(colors, model), perPixel } : {}),
         // The parts of the series' box the grid covers and the view shows. Among its mirror images the series' box
         // is the middle third of what's drawn, which only the table draws.
         ...(model === "series" ? {
@@ -8687,6 +8793,13 @@ const MODEL_ABOUT = {
         source: "Shepard, <a href=\"https://doi.org/10.1145/800186.810616\" target=\"_blank\" rel=\"noopener\">“A two-dimensional interpolation function for irregularly-spaced data”</a> (1968): inverse distance weighting.",
         spec: "A spec would define the formula, the power, how distances are measured in a box that isn't square, and what happens when stops share a position. Nothing depends on resolution.",
     },
+    shadowed: {
+        note: "The weighted average, looking out from each point. In every direction the nearer stops hide the ones behind them, so a stop colors the ground out to the stops around it and little past them. A direction is shared by the stops in it, each by its distance and how squarely it's faced, and counts for as much as its nearest stop is near. It's a sum over 32 directions at every pixel. A stop's weight makes it count as if it were nearer, twice as near for each 1, or further for each −1; under about −12 it's as if the stop weren't there.",
+        pros: ["Never overshoots: every color is a mix of the stops'", "Nothing to solve, so it's a short shader and nothing else", "Any weight works, over or under 0", "Doesn't depend on the box, or on how big the stops are drawn", "A stop's color stays near it, where the plain average's leaks across the box"],
+        cons: ["Level at every stop, so a stop put on a slope makes a small flat there", "A stop added in the color already there changes the gradient around it", "Cost grows with the number of stops", "Two numbers were chosen by measuring: how sharply stops hide each other, and how fast a stop's color falls away"],
+        source: "Made here, from Shepard's average (1968) and the Voronoi cell a point would have among the stops, which natural neighbor interpolation shares colors by (Sibson, 1981).",
+        spec: "A spec would give the formula, its two numbers, and whether the directions are a count or an integral. Nothing depends on a grid or a solver.",
+    },
     harmonic: {
         note: "A stretched membrane (∆u = 0) held at the stops. It forms a tent at each one, and never goes past the stops' colors. It's solved on a grid, coarse to fine.",
         pros: ["Never overshoots", "Each stop's influence stays between 0 and 1", "Simple, with fast solvers that suit the GPU"],
@@ -9071,8 +9184,8 @@ function hitTest(view, point) {
 }
 
 // The color a new stop takes. While the thin plate spline is shown it's the spline's color there, so the spline
-// changes as little as it can; failing that the biharmonic series', if it's shown; otherwise the stops' colors around it, weighted by the inverse square of how far each
-// is.
+// changes as little as it can; failing that the biharmonic series', if it's shown, and then the shadowed average's; otherwise
+// the stops' colors around it, weighted by the inverse square of how far each is.
 function colorAt(p) {
     if (!state.stops.length)
         return "#7f7f7f";
@@ -9083,6 +9196,11 @@ function colorAt(p) {
     }
     if (state.models.includes("series")) {
         const { rgb, alpha } = appearance(seriesColorAt(p), state.space);
+        if (alpha > 1 / 255)
+            return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
+    }
+    if (state.models.includes("shadowed")) {
+        const { rgb, alpha } = appearance(averageColor(averageCenters(stopColors(), "shadowed"), p), state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
     }
@@ -9214,7 +9332,7 @@ function updateControls() {
     $("showStops").checked = state.showStops;
     $("stopSize").value = state.stopSize;
     $("splineDrawing").value = state.splineDrawing;
-    const formulas = ["spline", "series", "average"].some(model => state.models.includes(model));
+    const formulas = ["spline", "series", "average", "shadowed"].some(model => state.models.includes(model));
     $("splineDrawingRow").hidden = !formulas;
     $("splineHeading").hidden = !formulas;
     $("power").value = String(state.power);
@@ -9271,7 +9389,7 @@ function updateControls() {
     $("stopHeading").classList.toggle("none", !selected);
     $("stopTitle").textContent = selected ? `Stop ${selection + 1}` : state.stops.length ? "No stop selected" : "No stops";
     if (!selected) {
-        for (const id of ["stopText", "stopX", "stopY"])
+        for (const id of ["stopText", "stopX", "stopY", "stopWeight"])
             $(id).value = "";
         $("spreadValue").textContent = "";
         return;
@@ -9283,6 +9401,8 @@ function updateControls() {
         if (document.activeElement !== $(id))
             $(id).value = Math.round(selected.p[axis] * 1000) / 10;
     }
+    if (document.activeElement !== $("stopWeight"))
+        $("stopWeight").value = selected.weight ?? 0;
     $("spread").value = selected.spread;
     $("spreadValue").textContent = selected.spread + "%";
 }
@@ -9339,6 +9459,13 @@ for (const [id, axis] of [["stopX", 0], ["stopY", 1]]) {
         changed();
     });
 }
+$("stopWeight").addEventListener("input", () => {
+    const value = parseFloat($("stopWeight").value);
+    if (selection === null || !Number.isFinite(value))
+        return;
+    state.stops[selection].weight = value || null;
+    changed();
+});
 $("splineDrawing").addEventListener("change", () => {
     state.splineDrawing = $("splineDrawing").value;
     changed();
@@ -9906,8 +10033,8 @@ dropTarget.addEventListener("drop", event => {
 // With another model first, a made-up one, in which the series is biharmonic, with its tension if it has any, and
 // its spreads if its stops hold discs:
 //
-//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> [ stops | nearest ]? ]? | harmonic | average ] in <space> , <stop># )
-//   <stop> = <color> <position> [ spread <percentage> ]?
+//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> [ stops | nearest ]? ]? | harmonic | average | shadowed ] in <space> , <stop># )
+//   <stop> = <color> <position> [ spread <percentage> ]? [ / <number> ]?
 
 const number = v => String(Math.round(v * 100) / 100 || 0);
 const percent = v => `${number(v * 100)}%`;
@@ -9934,10 +10061,12 @@ function splineCSS() {
     return `background-image: freeform-gradient(${[splinePrelude(), ...stops].filter(Boolean).join(",\n    ")});`;
 }
 
-function stopText(stop, withSpread) {
+function stopText(stop, withSpread, withWeight) {
     const parts = [stop.color.trim(), percent(stop.p[0]), percent(stop.p[1])];
     if (withSpread && stop.spread)
         parts.push(`spread ${stop.spread}%`);
+    if (withWeight && stop.weight)
+        parts.push("/", stop.weight);
     return parts.join(" ");
 }
 
@@ -9946,11 +10075,11 @@ function cssText() {
     const model = state.models[0];
     if (model === "spline" && !state.tension && state.seriesStops !== "disc")
         return splineCSS();
-    // The series is the biharmonic model, and it and the average have nothing for a spread to do.
+    // The series is the biharmonic model, and it and the averages have nothing for a spread to do.
     const grid = model === "biharmonic" || model === "harmonic" || (takesDiscs(model) && state.seriesStops === "disc");
     // The series' tension is made up too: a number after the model.
     const name = (model === "series" ? "biharmonic" : model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "");
-    return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid))].join(",\n    ")});`;
+    return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid, isAverage(model)))].join(",\n    ")});`;
 }
 
 // MARK: - More under each box and the pointer
@@ -10190,11 +10319,11 @@ EXTRA.sample = (view, p) => {
         const shares = shareTables().flatMap(table => tableColor(table, state.cosines, state.cosines, at)).slice(0, state.stops.length);
         return [`Each stop's share: ${shares.map((share, i) => `${i + 1}: ${Math.round(share * 100)}%`).join(", ")}`];
     }
-    if (view.model === "average" && state.stops.length >= 2) {
+    if (isAverage(view.model) && state.stops.length >= 2) {
         // The average of colors that are 1 for one stop and 0 for the others is that stop's share.
         const shares = [];
         for (let first = 0; first < state.stops.length; first += 4)
-            shares.push(...averageColor(averageCenters(state.stops.map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0))), p));
+            shares.push(...averageColor(averageCenters(state.stops.map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0)), view.model), p));
         return [`Each stop's share: ${shares.slice(0, state.stops.length).map((share, i) => `${i + 1}: ${Math.round(share * 100)}%`).join(", ")}`];
     }
     if (view.model !== "spline" || state.stops.length < 2 || state.view === "plane" || state.view === "term" || state.view === "basis")

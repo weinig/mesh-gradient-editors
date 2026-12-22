@@ -5,7 +5,7 @@
 #
 #   python3 tests/run.py                 every editor
 #   python3 tests/run.py diffusion       one editor's cases
-#   python3 tests/run.py -k strength     the cases whose names have "strength" in them
+#   python3 tests/run.py -k strength     the cases whose names have "strength" in them; -k can be given again for more
 import argparse
 import base64
 import json
@@ -49,7 +49,7 @@ def page_for(editor, only, name):
     # The run's name is in the page's title, so its window can be told from any other.
     scripts = [f"const TEST_RUN = {json.dumps(name)};", open(os.path.join(here, "prelude.js")).read()]
     scripts += [open(os.path.join(folder, name)).read() for name in sorted(os.listdir(folder)) if name.endswith(".js")]
-    scripts.append(f"cases.splice(0, cases.length, ...cases.filter(c => c.name.includes({json.dumps(only)})));" if only else "")
+    scripts.append(f"cases.splice(0, cases.length, ...cases.filter(c => {json.dumps(only)}.some(part => c.name.includes(part))));" if only else "")
     scripts.append("runCases();")
     return page.replace("</body>", "".join(f"<script>\n{script}\n</script>\n" for script in scripts) + "</body>")
 
@@ -84,7 +84,7 @@ def run(editor, only, timeout):
 def main():
     parser = argparse.ArgumentParser(description="Run the gradient editors' tests in Safari.")
     parser.add_argument("editors", nargs="*", help=f"which editors' cases to run, of {', '.join(EDITORS)}; all by default")
-    parser.add_argument("-k", dest="only", default="", help="only the cases whose names contain this")
+    parser.add_argument("-k", dest="only", action="append", default=[], help="only the cases whose names contain this; can be given again")
     parser.add_argument("--timeout", type=int, default=900, help="seconds to wait for one editor's cases")
     arguments = parser.parse_args()
     for editor in arguments.editors:

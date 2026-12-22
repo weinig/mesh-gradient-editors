@@ -84,9 +84,10 @@ test("the stop's fields, the list, and the buttons", async t => {
     t.equal($("stopText").value, "#ff000080", "and shows in the text");
     $("stopText").value = "oklch(0.7 0.2 140)";
     $("stopText").dispatchEvent(new Event("input"));
-    t.ok(!$("stopWeight"), "there's no weight field");
-    state.stops[1].weight = 2.5;
-    t.ok(cssText().includes(" 40% 22% / 2.5,"), "but a link's weight is in the spline's CSS");
+    $("stopWeight").value = "2.5";
+    $("stopWeight").dispatchEvent(new Event("input"));
+    t.equal(state.stops[1].weight, 2.5, "a weight typed in");
+    t.ok(cssText().includes(" 40% 22% / 2.5,"), "is in the spline's CSS");
     set("stopX", "-5");
     t.below(Math.abs(state.stops[1].p[0] + 0.05), 1e-9, "a position outside the box typed in");
     set("stopX", "40");
@@ -180,7 +181,8 @@ test("the paper's two points make a ramp in the spline and the biharmonic model"
     t.equal(`${state.edges} ${state.stopSize}`, "natural texel", "the preset sets natural edges and one-texel stops");
     set("space", "srgb");
     set("numbers", true);
-    await showEvery();
+    // Only the two measured: a box's grid is sized to fit it, and with every box shown each is small.
+    state.models = ["spline", "biharmonic"];
     for (const index of [0, box("biharmonic")]) {
         const readout = await grab(index);
         const at = x => sampleReadout(readout, [x, 0.5])[0];

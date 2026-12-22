@@ -1,7 +1,7 @@
 // The page's own features: the models' boxes, color spaces, views, panels, and links.
 
-test("five boxes, the thin plate spline first and the biharmonic grid hidden", async t => {
-    t.equal(MODELS.join(), "spline,series,biharmonic,harmonic,average", "the models");
+test("six boxes, the thin plate spline first, and the biharmonic grid and the shadowed average hidden", async t => {
+    t.equal(MODELS.join(), "spline,series,biharmonic,harmonic,average,shadowed", "the models");
     t.equal(state.models.join(), "spline,series,harmonic,average", "the models shown to start with");
     t.equal(views.filter(view => !view.figure.hidden).length, 4, "boxes shown to start with");
     t.equal(views[4].renderer.constructor.name, "AverageRenderer", "the average's renderer");
@@ -9,7 +9,7 @@ test("five boxes, the thin plate spline first and the biharmonic grid hidden", a
     t.equal(views[1].renderer.constructor.name, "SeriesRenderer", "the series' renderer");
     t.equal(views[2].renderer.constructor.name, "WebGPUFreeformGradientRenderer", "the biharmonic grid's renderer");
     const buttons = [...document.querySelectorAll("#modelBar button")];
-    t.equal(buttons.map(button => button.textContent).join("|"), "Thin plate spline|Biharmonic series|Biharmonic grid|Harmonic grid|Weighted average", "the model buttons");
+    t.equal(buttons.map(button => button.textContent).join("|"), "Thin plate spline|Biharmonic series|Biharmonic grid|Harmonic grid|Weighted average|Shadowed average", "the model buttons");
     t.ok($("output").value.startsWith("background-image: freeform-gradient(in oklab,"), "the CSS is the spline's by default");
     set("space", "srgb");
     t.ok(cssText().startsWith("background-image: freeform-gradient(#"), "with no interpolation method when it's the one WebKit would choose");
@@ -28,7 +28,7 @@ test("five boxes, the thin plate spline first and the biharmonic grid hidden", a
     t.equal(state.models.join(), "spline,series,harmonic", "the models come back in their order");
     $("aboutButton").click();
     await sleep(200);
-    t.equal(views.map(view => view.figure.querySelectorAll(".modelPros li").length).join(), "5,5,5,3,5", "each model's pros");
+    t.equal(views.map(view => view.figure.querySelectorAll(".modelPros li").length).join(), "5,5,5,3,5,5", "each model's pros");
 });
 
 test("a preset's note shows when its info button is clicked", async t => {

@@ -132,6 +132,9 @@ async function runCases() {
             equal: (value, expected, message) => value === expected || failures.push(`${message}: ${JSON.stringify(value)}, not ${JSON.stringify(expected)}`),
         };
         const errorsBefore = pageErrors.length;
+        // A WebGPU error stops the page drawing, so one left from the last case would fail every case after it.
+        if (typeof gpuError !== "undefined")
+            gpuError = null;
         try {
             if (typeof resetEditing === "function") {
                 state = structuredClone(initial);
