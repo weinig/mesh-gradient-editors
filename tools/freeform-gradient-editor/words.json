@@ -1,6 +1,6 @@
 {
     "TITLE": "freeform-gradient() Editor",
-    "MODELS": [["spline", "Thin plate spline", "SPLINE_NOTE"], ["series", "Biharmonic series", "SERIES_NOTE"], ["biharmonic", "Biharmonic grid", "BIHARMONIC_NOTE"], ["harmonic", "Harmonic grid", "HARMONIC_NOTE"], ["average", "Weighted average", "AVERAGE_NOTE"], ["shadowed", "Shadowed average", "SHADOWED_NOTE"]],
+    "MODELS": [["spline", "Thin plate spline", "SPLINE_NOTE"], ["series", "Biharmonic series", "SERIES_NOTE"], ["biharmonic", "Biharmonic grid", "BIHARMONIC_NOTE"], ["harmonic", "Harmonic grid", "HARMONIC_NOTE"], ["average", "Weighted average", "AVERAGE_NOTE"], ["shadowed", "Shadowed average", "SHADOWED_NOTE"], ["definition", "The definition", "DEFINITION_NOTE"]],
     "SHOW_ID": "showStops",
     "SHOW_LABEL": "Show the stops",
     "SPLINE_NOTE": "What WebKit draws. A stiff sheet over the whole plane, through every stop exactly: a formula, with no grid and no edges. Past the stops it keeps going in a straight line.",
@@ -13,5 +13,6 @@
     "ITEM": "stop",
     "SERIES_NOTE": "The same stiff sheet in a box whose edges are mirrors, through every stop exactly: a formula, a small table of cosines, with no grid. It stays within the box and meets each edge flat.",
     "AVERAGE_NOTE": "An average of the stops' colors, each weighted by how near it is: a formula that can't overshoot, but flat at every stop, with no slope carried past them.",
-    "SHADOWED_NOTE": "The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, has nothing to solve, and takes a weight for each stop."
+    "SHADOWED_NOTE": "The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, has nothing to solve, and takes a weight for each stop.",
+    "DEFINITION_NOTE": "The sheet that bends and stretches least of those whose every color is a mix of the stops'. Smooth at the stops, and it can't overshoot. The dark dots are where it had to be held."
 }

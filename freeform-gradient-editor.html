@@ -420,6 +420,7 @@ input.percent { width: 64px; }
                 <button data-model="harmonic">Harmonic grid</button>
                 <button data-model="average">Weighted average</button>
                 <button data-model="shadowed">Shadowed average</button>
+                <button data-model="definition">The definition</button>
             </div>
             <button id="aboutButton" title="Show how each model works, its pros and cons, where it comes from, and what a spec would need, under each box.">About the models</button>
         </div>
@@ -540,6 +541,28 @@ input.percent { width: 64px; }
                     <canvas class="overlay"></canvas>
                 </div>
                 <figcaption><b>Shadowed average</b><span class="note">The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, has nothing to solve, and takes a weight for each stop.</span></figcaption>
+                <p class="numbers note" hidden></p>
+                <canvas class="plot" hidden></canvas>
+                <canvas class="sheet" hidden></canvas>
+                <div class="modelAbout" hidden>
+                    <h4>How it works</h4>
+                    <p class="note modelNote"></p>
+                    <h4>Pros</h4>
+                    <ul class="note modelPros"></ul>
+                    <h4>Cons</h4>
+                    <ul class="note modelCons"></ul>
+                    <h4>Where it comes from</h4>
+                    <p class="note modelSource"></p>
+                    <h4>What a spec would need</h4>
+                    <p class="note modelSpec"></p>
+                </div>
+            </figure>
+            <figure class="view" data-model="definition">
+                <div class="stage checkerboard">
+                    <canvas class="gpu"></canvas>
+                    <canvas class="overlay"></canvas>
+                </div>
+                <figcaption><b>The definition</b><span class="note">The sheet that bends and stretches least of those whose every color is a mix of the stops'. Smooth at the stops, and it can't overshoot. The dark dots are where it had to be held.</span></figcaption>
                 <p class="numbers note" hidden></p>
                 <canvas class="plot" hidden></canvas>
                 <canvas class="sheet" hidden></canvas>
@@ -1344,6 +1367,8 @@ const biharmonicSmoothing = 4;
 const galerkinSmoothing = 4;
 const biharmonicCycles = 1;
 const finestBiharmonicCycles = 16;
+// And once its points' texels are held at their second colors, starting from its first solution.
+const refiningBiharmonicCycles = 8;
 const twoSidedBiharmonicCycles = 4;
 // With natural edges the finest level takes more steps, its residual formed afresh every few.
 const naturalBiharmonicCycles = 40;
@@ -1535,6 +1560,7 @@ class WebGPUFreeformGradientRenderer {
     // for measuring.
     this.finestSteps = null;
     this.finestRestart = null;
+    this.finestRefining = null;
     const rows = backgroundRows();
     this.backgroundRows = device.createBuffer({
       size: rows.byteLength, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true,
@@ -1854,7 +1880,13 @@ class WebGPUFreeformGradientRenderer {
           // A point of no radius holds the texel it's in, at the texel's center. Solved again, with each center
           // held off its point's color by as much as this solution slopes between the two, the point itself has its
           // color, wherever in the texel it is.
-          if (this.hasThinPoints) {
+          // The same texels are held, so the levels below stand as they are, and it starts from this solution, which
+          // is near it: conjugate gradients alone finish it, and in fewer steps. But not with natural edges or tears,
+          // where they would keep what this solution has wrong of a twist too faint for them.
+          if (this.hasThinPoints && levels.length > 1 && !gradient.naturalEdges && !this.hasTears) {
+            this.holdLevel(0, 3);
+            this.encodeConjugateGradients(this.finestRefining ?? refiningBiharmonicCycles, this.finestRestart ?? 0);
+          } else if (this.hasThinPoints) {
             holdLevels(3);
             this.encodeBiharmonic();
           }
@@ -5429,6 +5461,12 @@ function presetState(index) {
 
 // MARK: - Thin plate spline
 
+// The definition, from docs/freeform.md, is the spline with its settings chosen: a tension of 1 in the box's shorter
+// side, stops that are points, and colors within the hull of the stops'. It has a box of its own, which the spline's
+// settings don't change.
+const DEFINITION_TENSION = 1;
+const isSpline = model => model === "spline" || model === "definition";
+
 const boxScale = () => {
     const shorter = Math.min(state.width, state.height);
     return [state.width / shorter, state.height / shorter];
@@ -5447,14 +5485,10 @@ function tenseBasis(x) {
     if (x <= 0)
         return 0;
     if (x <= 2) {
+        // Σ tᵏ / k!² (Hₖ − l) over k from 1, Hₖ being 1 + 1/2 + … + 1/k: nine terms leave less than 1e-12.
         const t = x * x / 4, l = Math.log(x / 2) + EULER_GAMMA;
-        let term = 1, harmonic = 0, sum = 0;
-        for (let k = 1; k <= 12; ++k) {
-            term *= t / (k * k);
-            harmonic += 1 / k;
-            sum += term * (harmonic - l);
-        }
-        return sum;
+        return t * (1.0 + t * (0.375 + t * (0.05092592592592592 + t * (0.003616898148148148 + t * (0.0001585648148148148 + t * (4.72608024691358e-06 + t * (1.0207455998272325e-07 + t * (1.6718048413148328e-09 + t * (2.1483350211950277e-11)))))))))
+            - l * (t * (1.0 + t * (0.25 + t * (0.027777777777777776 + t * (0.001736111111111111 + t * (6.944444444444444e-05 + t * (1.9290123456790124e-06 + t * (3.936759889140842e-08 + t * (6.151187326782565e-10 + t * (7.594058428126624e-12))))))))));
     }
     const u = 2 / x;
     return Math.exp(-x) / Math.sqrt(x) * (1.25331414 + u * (-0.07832358 + u * (0.02189568 + u * (-0.01062446 + u * (0.00587872 + u * (-0.0025154 + u * 0.00053208))))))
@@ -5469,17 +5503,11 @@ const splineBasis = (squaredDistance, tension) => tension ? tenseBasis(tension *
 const SPLINE_BASIS_SHADER = `
 fn tenseBasis(x: f32) -> f32 {
     if (x <= 2.0) {
+        // Eight terms are all a 32-bit float can tell apart.
         let t = 0.25 * x * x;
         let l = log(0.5 * x) + 0.5772156649;
-        var term = 1.0;
-        var harmonic = 0.0;
-        var sum = 0.0;
-        for (var k = 1.0; k <= 10.0; k += 1.0) {
-            term *= t / (k * k);
-            harmonic += 1.0 / k;
-            sum += term * (harmonic - l);
-        }
-        return sum;
+        return t * (1 + t * (0.375 + t * (0.0509259259 + t * (0.00361689815 + t * (0.000158564815 + t * (4.72608025e-06 + t * (1.0207456e-07 + t * (1.67180484e-09))))))))
+            - l * (t * (1 + t * (0.25 + t * (0.0277777778 + t * (0.00173611111 + t * (6.94444444e-05 + t * (1.92901235e-06 + t * (3.93675989e-08 + t * (6.15118733e-10)))))))));
     }
     let u = 2.0 / x;
     return exp(-x) / sqrt(x) * (1.25331414 + u * (-0.07832358 + u * (0.02189568 + u * (-0.01062446 + u * (0.00587872 + u * (-0.0025154 + u * 0.00053208))))))
@@ -5542,7 +5570,7 @@ function solveLinear(matrix, values, size) {
 // `colors` are the stops' as the renderer takes them: premultiplied, a polar space's hues moved to within half a turn
 // of their mean. Positions are in units of the box's shorter side, then moved by -origin and divided by scale, so
 // the stops' centroid is at 0 and the farthest stop at a distance of 1.
-function fitSpline(colors, within = false) {
+function fitSpline(colors, within = false, defined = false) {
     const [sx, sy] = boxScale();
     // Where stops share a position, the last one is used.
     const points = [];
@@ -5555,7 +5583,7 @@ function fitSpline(colors, within = false) {
     // With discs, after each stop's own place, those of its ring, as the series has them.
     state.stops.forEach((stop, i) => {
         add([stop.p[0] * sx, stop.p[1] * sy], i, false);
-        for (const position of ringPlaces(i))
+        for (const position of defined ? [] : ringPlaces(i))
             add(position, i, true);
     });
     if (!points.length)
@@ -5576,10 +5604,10 @@ function fitSpline(colors, within = false) {
         point.position = [(point.position[0] - origin[0]) / scale, (point.position[1] - origin[1]) / scale];
     // The tension is in the box's shorter side; here it's in the spline's own units. Or it's each stop's own: the
     // number over the distance to its nearest stop, which its ring has too.
-    let tension = boxTension() * scale;
+    let tension = (defined ? DEFINITION_TENSION : boxTension()) * scale;
     for (const point of points)
         point.tension = tension;
-    if (tension && state.tensionIn === "nearest" && own.length > 1) {
+    if (!defined && tension && state.tensionIn === "nearest" && own.length > 1) {
         const nearest = new Map(own.map(point => [point.stop, Math.min(...own.filter(other => other !== point)
             .map(other => Math.hypot(point.position[0] - other.position[0], point.position[1] - other.position[1])))]));
         for (const point of points) {
@@ -5897,38 +5925,80 @@ function colorHull(colors) {
     // The colors in those directions, each once.
     const all = colors.map(color => span.map(direction => dot(from(color), direction)));
     const own = all.filter((p, i) => all.findIndex(q => q.every((v, k) => Math.abs(v - p[k]) < 1e-9)) === i);
-    const faces = [];
-    const through = (normal, p) => {
-        const length = Math.hypot(...normal);
+    const faces = [], count = own.length, flat = Float64Array.from(own.flat());
+    // The plane across `normal` through color `p`, if every color is on one side of it, or either way round if they're
+    // all in it. Most planes have colors on both sides, and are given up at the first that shows it.
+    const normal = new Float64Array(4);
+    const through = p => {
+        let length = 0;
+        for (let k = 0; k < dimension; ++k)
+            length += normal[k] * normal[k];
+        length = Math.sqrt(length);
         if (length < 1e-7)
             return;
-        normal = normal.map(v => v / length);
-        const along = own.map(q => dot(normal, q)), high = Math.max(...along), low = Math.min(...along);
-        for (const [n, offset] of [[normal, high], [normal.map(v => -v), -low]]) {
-            if (Math.abs(dot(n, p) - offset) < 1e-9 && !faces.some(face => dot(face.n, n) > 1 - 1e-6 && Math.abs(face.offset - offset) < 1e-6))
-                faces.push({ n, offset });
+        let at = 0, high = 0, low = 0;
+        for (let k = 0; k < dimension; ++k) {
+            normal[k] /= length;
+            at += normal[k] * flat[p * dimension + k];
         }
-    };
-    const determinant = rows => rows.length === 1 ? rows[0][0]
-        : rows[0].reduce((sum, v, j) => sum + (j % 2 ? -v : v) * determinant(rows.slice(1).map(row => row.filter((_, k) => k !== j))), 0);
-    if (dimension === 1)
-        own.forEach(p => through([1], p));
-    else if (dimension > 1) {
-        // A face through `dimension` of the colors: its normal is across all the differences between them.
-        const chosen = [];
-        const choose = first => {
-            if (chosen.length === dimension) {
-                const edges = chosen.slice(1).map(i => own[i].map((v, k) => v - own[chosen[0]][k]));
-                through(span.map((_, j) => (j % 2 ? -1 : 1) * determinant(edges.map(edge => edge.filter((_, k) => k !== j)))), own[chosen[0]]);
+        for (let q = 0; q < count; ++q) {
+            let along = -at;
+            for (let k = 0; k < dimension; ++k)
+                along += normal[k] * flat[q * dimension + k];
+            high = Math.max(high, along);
+            low = Math.min(low, along);
+            if (high >= 1e-9 && low <= -1e-9)
                 return;
-            }
-            for (let i = first; i < own.length; ++i) {
-                chosen.push(i);
-                choose(i + 1);
-                chosen.pop();
-            }
+        }
+        const add = (n, offset) => {
+            if (!faces.some(face => dot(face.n, n) > 1 - 1e-6 && Math.abs(face.offset - offset) < 1e-6))
+                faces.push({ n, offset });
         };
-        choose(0);
+        const n = Array.from(normal.subarray(0, dimension));
+        if (high < 1e-9)
+            add(n, at + high);
+        if (low > -1e-9)
+            add(n.map(v => -v), -(at + low));
+    };
+    // A face through `dimension` of the colors: its normal is across all the differences between them.
+    const edge = (a, b, k) => flat[b * dimension + k] - flat[a * dimension + k];
+    for (let a = 0; a < count; ++a) {
+        if (dimension === 1) {
+            normal[0] = 1;
+            through(a);
+            continue;
+        }
+        for (let b = a + 1; b < count; ++b) {
+            const b0 = edge(a, b, 0), b1 = edge(a, b, 1);
+            if (dimension === 2) {
+                normal[0] = b1;
+                normal[1] = -b0;
+                through(a);
+                continue;
+            }
+            const b2 = edge(a, b, 2);
+            for (let c = b + 1; c < count; ++c) {
+                const c0 = edge(a, c, 0), c1 = edge(a, c, 1), c2 = edge(a, c, 2);
+                const across01 = b0 * c1 - b1 * c0, across02 = b0 * c2 - b2 * c0, across12 = b1 * c2 - b2 * c1;
+                if (dimension === 3) {
+                    normal[0] = across12;
+                    normal[1] = -across02;
+                    normal[2] = across01;
+                    through(a);
+                    continue;
+                }
+                const b3 = edge(a, b, 3), c3 = edge(a, c, 3);
+                const across03 = b0 * c3 - b3 * c0, across13 = b1 * c3 - b3 * c1, across23 = b2 * c3 - b3 * c2;
+                for (let d = c + 1; d < count; ++d) {
+                    const d0 = edge(a, d, 0), d1 = edge(a, d, 1), d2 = edge(a, d, 2), d3 = edge(a, d, 3);
+                    normal[0] = across12 * d3 - across13 * d2 + across23 * d1;
+                    normal[1] = -(across02 * d3 - across03 * d2 + across23 * d0);
+                    normal[2] = across01 * d3 - across03 * d1 + across13 * d0;
+                    normal[3] = -(across01 * d2 - across02 * d1 + across12 * d0);
+                    through(a);
+                }
+            }
+        }
     }
     return {
         dimension,
@@ -5973,65 +6043,156 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
         }
         return matrix;
     };
-    const column = (position, itsTension) => Float64Array.from(places, place => basis(place, position, itsTension));
-    const fixedColumns = points.map(point => column(point.position, point.tension));
-    const termColumns = terms.map((_, k) => Float64Array.from(places, place => term(k, place)));
-    // The sheet at every place, for a weight for each of the spline's points and terms.
-    const sheetOf = weights => {
-        const sheet = new Float64Array(all);
-        [...fixedColumns, ...termColumns].forEach((values, i) => {
+    // U from a point to every place. Between two of the grid's places it's one of nx × ny numbers, whichever two.
+    const column = (position, itsTension) => {
+        const values = new Float64Array(all);
+        for (let c = 0; c < all; ++c)
+            values[c] = basis(places[c], position, itsTension);
+        return values;
+    };
+    const cells = nx * ny, steps = new Float64Array(cells);
+    for (let c = 0; c < cells; ++c)
+        steps[c] = basis(places[c], places[0], tension);
+    const columnOf = place => {
+        let values;
+        if (place < cells) {
+            const i = Math.floor(place / ny), j = place % ny;
+            values = new Float64Array(all);
+            for (let a = 0, c = 0; a < nx; ++a) {
+                const row = Math.abs(a - i) * ny;
+                for (let b = 0; b < ny; ++b, ++c)
+                    values[c] = steps[row + Math.abs(b - j)];
+            }
+            for (let c = cells; c < all; ++c)
+                values[c] = basis(places[c], places[place], tension);
+        } else
+            values = column(places[place], tension);
+        return values;
+    };
+    // The spline's own points' and terms' parts at every place.
+    const parts = [...points.map(point => column(point.position, point.tension)), ...terms.map((_, k) => Float64Array.from(places, place => term(k, place)))];
+    // Adds each part times its weight to a sheet, four at a time, which is one trip over the sheet for four parts.
+    const addUp = (sheet, parts, weights) => {
+        let i = 0;
+        for (; i + 4 <= parts.length; i += 4) {
+            const p0 = parts[i], p1 = parts[i + 1], p2 = parts[i + 2], p3 = parts[i + 3];
+            const w0 = weights[i], w1 = weights[i + 1], w2 = weights[i + 2], w3 = weights[i + 3];
             for (let c = 0; c < all; ++c)
-                sheet[c] += weights[i] * values[c];
-        });
+                sheet[c] += w0 * p0[c] + w1 * p1[c] + w2 * p2[c] + w3 * p3[c];
+        }
+        for (; i < parts.length; ++i) {
+            const part = parts[i], weight = weights[i];
+            for (let c = 0; c < all; ++c)
+                sheet[c] += weight * part[c];
+        }
         return sheet;
     };
-    const free = solveColumns(system(), Array.from({ length: size }, (_, i) => i < fixed ? colors[i].slice() : [0, 0, 0, 0]), size);
-    if (!free)
+    // The inverse of the spline's own system, since every hold needs an answer from it.
+    const inverse = solveColumns(system(), Array.from({ length: size }, (_, i) => Array.from({ length: size }, (_, j) => i === j ? 1 : 0)), size);
+    if (!inverse)
         return null;
-    const freeSheets = [0, 1, 2, 3].map(k => sheetOf(free.map(row => row[k])));
-    // For a place held: the weights the spline's points take against a center there with a weight of one, and the
-    // sheet of the two together at every place.
-    const responses = new Map();
-    const respond = held => {
-        const fresh = held.filter(c => !responses.has(c));
-        if (!fresh.length)
-            return true;
-        const answer = solveColumns(system(), Array.from({ length: size }, (_, i) => fresh.map(c => i < fixed ? basis(points[i].position, places[c], tension) : term(i - fixed, places[c]))), size);
-        if (!answer)
-            return false;
-        fresh.forEach((c, a) => {
-            const weights = answer.map(row => row[a]), sheet = column(places[c], tension), taken = sheetOf(weights);
-            for (let i = 0; i < all; ++i)
-                sheet[i] -= taken[i];
-            responses.set(c, { weights, sheet });
-        });
-        return true;
+    const free = inverse.map(row => [0, 1, 2, 3].map(k => colors.reduce((sum, color, i) => sum + row[i] * color[k], 0)));
+    const freeSheets = [0, 1, 2, 3].map(k => addUp(new Float64Array(all), parts, free.map(row => row[k])));
+    // For a place held: the weights the spline's points take against a center there with a weight of one.
+    const answers = new Map();
+    const answerTo = place => {
+        let weights = answers.get(place);
+        if (!weights) {
+            const pull = Array.from({ length: size }, (_, i) => i < fixed ? basis(points[i].position, places[place], tension) : term(i - fixed, places[place]));
+            weights = Float64Array.from(inverse, row => row.reduce((sum, v, i) => sum + v * pull[i], 0));
+            answers.set(place, weights);
+        }
+        return weights;
+    };
+    // What a center at a place, with the spline's points against it, does at every place.
+    const pulls = new Map();
+    const pullOf = place => {
+        let pull = pulls.get(place);
+        if (!pull) {
+            pull = addUp(columnOf(place), parts, answerTo(place).map(v => -v));
+            pulls.set(place, pull);
+        }
+        return pull;
     };
     const sign = tension ? 1 : -1;
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
     // A hold is a place and a face, as place * F + face.
     const holds = new Set();
     let solved = { keys: [], pushes: [] }, round = 0, done = false, finished = true;
+    // With one tension the holds' system is symmetric and, but for its sign, positive definite. So it's taken apart as
+    // L Lᵀ, and from round to round L is kept as far as the first hold that has gone: holds are only added at the end.
+    // It isn't definite with no tension and stops all on a line, whose spline is missing a slope across it.
+    const definite = points.every(point => point.tension === tension) && (tension > 0 || terms.length === 3);
+    let lower = [], lowerKeys = [];
+    const pushesFor = keys => {
+        const count = keys.length, at = keys.map(key => Math.floor(key / F)), normals = keys.map(key => faces[key % F].normal);
+        const right = keys.map((key, a) => faces[key % F].offset - freeSheets.reduce((sum, sheet, k) => sum + normals[a][k] * sheet[at[a]], 0));
+        const solveOutright = () => {
+            const matrix = new Float64Array(count * count);
+            for (let a = 0; a < count; ++a) {
+                for (let b = 0; b < count; ++b)
+                    matrix[a * count + b] = dot(normals[a], normals[b]) * pullOf(at[b])[at[a]];
+            }
+            return solveColumns(matrix, right.map(v => [v]), count)?.map(row => row[0]);
+        };
+        if (!definite)
+            return solveOutright();
+        let kept = 0;
+        while (kept < lowerKeys.length && lowerKeys[kept] === keys[kept])
+            ++kept;
+        lower.length = kept;
+        lowerKeys = keys;
+        for (let a = kept; a < count; ++a) {
+            const row = new Float64Array(a + 1), pull = pullOf(at[a]), [n0, n1, n2, n3] = normals[a];
+            for (let b = 0; b <= a; ++b) {
+                const other = b < a ? lower[b] : row, normal = normals[b];
+                let value = -sign * (n0 * normal[0] + n1 * normal[1] + n2 * normal[2] + n3 * normal[3]) * pull[at[b]];
+                for (let i = 0; i < b; ++i)
+                    value -= row[i] * other[i];
+                if (b < a)
+                    row[b] = value / other[b];
+                else if (value > 1e-14)
+                    row[a] = Math.sqrt(value);
+                else {
+                    lowerKeys = keys.slice(0, a);
+                    return solveOutright();
+                }
+            }
+            lower.push(row);
+        }
+        const pushes = right.map(v => -sign * v);
+        for (let a = 0; a < count; ++a) {
+            const row = lower[a];
+            let value = pushes[a];
+            for (let i = 0; i < a; ++i)
+                value -= row[i] * pushes[i];
+            pushes[a] = value / row[a];
+        }
+        for (let a = count; a--;) {
+            const row = lower[a], value = pushes[a] /= row[a];
+            for (let i = 0; i < a; ++i)
+                pushes[i] -= row[i] * value;
+        }
+        return pushes;
+    };
+    // The weights of the centers at the held places: their holds' pushes along the faces' normals.
+    const weightsAt = ({ keys, pushes }) => {
+        const added = new Map();
+        keys.forEach((key, a) => {
+            const place = Math.floor(key / F), normal = faces[key % F].normal;
+            if (!added.has(place))
+                added.set(place, [0, 0, 0, 0]);
+            const weights = added.get(place);
+            for (let k = 0; k < 4; ++k)
+                weights[k] += pushes[a] * normal[k];
+        });
+        return added;
+    };
     for (; round < WITHIN_SPLINE_ROUNDS && !done; ++round) {
-        const keys = [...holds], count = keys.length;
-        if (!respond(keys.map(key => Math.floor(key / F)))) {
+        const keys = [...holds], pushes = pushesFor(keys);
+        if (!pushes) {
             finished = false;
             break;
-        }
-        let pushes = [];
-        if (count) {
-            const matrix = new Float64Array(count * count);
-            const right = keys.map((key, a) => {
-                const face = faces[key % F], c = Math.floor(key / F);
-                keys.forEach((other, b) => matrix[a * count + b] = dot(face.normal, faces[other % F].normal) * responses.get(Math.floor(other / F)).sheet[c]);
-                return [face.offset - face.normal.reduce((sum, v, k) => sum + v * freeSheets[k][c], 0)];
-            });
-            const answer = solveColumns(matrix, right, count);
-            if (!answer) {
-                finished = false;
-                break;
-            }
-            pushes = answer.map(row => row[0]);
         }
         solved = { keys, pushes };
         const wrong = keys.map((key, a) => [key, sign * pushes[a]]).filter(entry => entry[1] < -1e-10).sort((a, b) => a[1] - b[1]);
@@ -6040,32 +6201,22 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
                 holds.delete(key);
             continue;
         }
-        const sheets = freeSheets.map(sheet => sheet.slice()), held = new Uint8Array(all);
-        keys.forEach((key, a) => {
-            const { sheet } = responses.get(Math.floor(key / F)), normal = faces[key % F].normal;
+        const held = new Uint8Array(all);
+        for (const key of keys)
             ++held[Math.floor(key / F)];
-            for (let k = 0; k < 4; ++k) {
-                const weight = pushes[a] * normal[k];
-                if (weight) {
-                    for (let c = 0; c < all; ++c)
-                        sheets[k][c] += weight * sheet[c];
-                }
-            }
-        });
+        const added = weightsAt(solved), centers = [...added.keys()].map(pullOf);
+        const sheets = freeSheets.map((sheet, k) => faces.some(face => face.normal[k]) ? addUp(sheet.slice(), centers, [...added.values()].map(row => row[k])) : sheet);
         // How far past its furthest face each place is, of the faces it isn't held at.
-        const past = new Float64Array(all), which = new Int32Array(all);
-        for (let c = 0; c < all; ++c) {
-            let most = -Infinity;
-            for (let f = 0; f < F; ++f) {
-                if (held[c] && holds.has(c * F + f))
-                    continue;
-                const { normal, offset } = faces[f], v = normal[0] * sheets[0][c] + normal[1] * sheets[1][c] + normal[2] * sheets[2][c] + normal[3] * sheets[3][c] - offset;
-                if (v > most) {
-                    most = v;
+        const past = new Float64Array(all).fill(-Infinity), which = new Int32Array(all), [s0, s1, s2, s3] = sheets;
+        for (let f = 0; f < F; ++f) {
+            const { normal: [n0, n1, n2, n3], offset } = faces[f];
+            for (let c = 0; c < all; ++c) {
+                const v = n0 * s0[c] + n1 * s1[c] + n2 * s2[c] + n3 * s3[c] - offset;
+                if (v > past[c] && !(held[c] && holds.has(c * F + f))) {
+                    past[c] = v;
                     which[c] = f;
                 }
             }
-            past[c] = most;
         }
         done = true;
         const room = () => holds.size < WITHIN_SPLINE_MOST;
@@ -6103,31 +6254,33 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
     }
     if (!done)
         finished = false;
-    // The spline's own weights with every hold's push taken off them, and each added place's weight: its holds'
-    // pushes along their faces' normals. In the components as they were given.
-    const order = [...new Set(solved.keys.map(key => Math.floor(key / F)))];
-    const own = free.map(row => row.slice());
-    const added = order.map(() => [0, 0, 0, 0]);
-    solved.keys.forEach((key, a) => {
-        const c = Math.floor(key / F), normal = faces[key % F].normal, { weights } = responses.get(c);
-        for (let k = 0; k < 4; ++k) {
-            const weight = solved.pushes[a] * normal[k];
-            added[order.indexOf(c)][k] += weight;
-            for (let i = 0; i < size; ++i)
-                own[i][k] -= weight * weights[i];
+    // The spline's own weights with every hold's push taken off them, and each added place's weight, in the components
+    // as they were given.
+    const added = weightsAt(solved), order = [...added.keys()], own = free.map(row => row.slice());
+    for (const [place, weights] of added) {
+        const against = answerTo(place);
+        for (let i = 0; i < size; ++i) {
+            for (let k = 0; k < 4; ++k)
+                own[i][k] -= weights[k] * against[i];
         }
-    });
+    }
     const scaled = row => row.map((v, k) => v * ranges[k]);
     return {
-        positions: order.map(c => places[c]), solution: [...own.slice(0, fixed), ...added, ...own.slice(fixed)].map(scaled),
+        positions: order.map(c => places[c]), solution: [...own.slice(0, fixed), ...added.values(), ...own.slice(fixed)].map(scaled),
         each: [solved.keys.length], rounds: round, finished, hull: { faces: F, dimension, holds: solved.keys.length },
     };
 }
 
 // The spline through the stops as they are, for the overlay, the numbers and a new stop's color: fit once for each
 // change to the stops, the box or the space.
-let fittedSpline = null;
-function currentSpline() {
+let fittedSpline = null, fittedDefinition = null;
+function currentSpline(model = "spline") {
+    if (model === "definition") {
+        const key = JSON.stringify([state.stops, state.width, state.height, state.space]);
+        if (fittedDefinition?.key !== key)
+            fittedDefinition = { key, spline: fitSpline(stopColors(), "hull", true) };
+        return fittedDefinition.spline;
+    }
     const key = JSON.stringify([state.stops, state.width, state.height, state.space, state.tension, state.tensionIn, state.seriesStops, splineWithin()]);
     if (fittedSpline?.key !== key)
         fittedSpline = { key, spline: fitSpline(stopColors(), splineWithin()) };
@@ -6424,6 +6577,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
     }
 }
 MODEL_RENDERERS.spline = SplineRenderer;
+MODEL_RENDERERS.definition = SplineRenderer;
 
 // MARK: - Cosine series
 
@@ -6484,26 +6638,50 @@ const seriesOnce = (a, t) => (Math.exp(-a * t) + Math.exp(-a * (2 - t))) / (a * 
 const tenseSummed = (alpha, beta, t) => (seriesOnce(alpha, t) - seriesOnce(Math.hypot(alpha, beta), t)) / (beta * beta);
 const tenseQuartic = (beta, t) => (1 / 3 - t + t * t / 2 - seriesOnce(beta, t) + 1 / (beta * beta)) / (beta * beta);
 
-// The most terms of the sum that's left. Where two stops are far apart its terms fall off so fast that a few dozen
-// are enough; at a stop's own place they fall off as 1 / m³, and this many leave less than a billionth.
+// The most terms of the sum that's left. Unless a stop is very near an edge its terms fall off so fast that a few
+// dozen are enough.
 const SERIES_TERMS = 4000;
+
+// Σ cos(m θ) / m³ over m from 1, for θ from 0 to 2π. Its second derivative is ln(2 sin(θ / 2)), whose own series,
+// taken twice over, is this: with ζ(2k) / (k (2π)²ᵏ (2k + 1) (2k + 2)) for each power of θ from the fourth on.
+const CUBES = Array.from({ length: 24 }, (_, i) => {
+    const k = i + 1;
+    let zeta = k === 1 ? Math.PI ** 2 / 6 : 0;
+    for (let n = 40; n && k > 1; --n)
+        zeta += k === 2 ? 0 : n ** (-2 * k);
+    return (k === 2 ? Math.PI ** 4 / 90 : zeta) / (k * (2 * Math.PI) ** (2 * k) * (2 * k + 1) * (2 * k + 2));
+});
+function cosineCubes(turn) {
+    const angle = Math.min(turn, 2 * Math.PI - turn), square = angle * angle;
+    let sum = 0;
+    for (let i = CUBES.length; i--;)
+        sum = (sum + CUBES[i]) * square;
+    return 1.2020569031595942 + (angle > 0 ? square * (Math.log(angle) / 2 - 0.75) : 0) - sum * square;
+}
 
 // G between (x, y) and (px, py) in a box `width` by `height`, the sum down the box in closed form and the sum
 // across it term by term. cos(a) cos(b) is half the cosines of the difference and of the sum, hence the two of each.
+//
+// Between a stop and itself the terms fall off only as 1 / (2 α³), so that much is taken off each and added back
+// outright, which leaves terms that fall off as fast as any.
 function pullAcross(width, height, x, y, px, py, tension) {
     const beta = tension * height;
     const whole = beta ? t => tenseQuartic(beta, t) : seriesQuartic;
     const summed = beta ? (alpha, t) => tenseSummed(alpha, beta, t) : seriesSummed;
     const apart = Math.abs(y - py) / height, together = (y + py) / height;
-    // Each term falls off as e to the minus α times this.
-    const nearest = Math.min(apart, together, 2 - together);
+    // Each term falls off as e to the minus α times this, but for those taken off.
+    const distances = [apart, together, 2 - together], nearest = Math.min(...distances.map(v => v > 0 ? v : 2));
+    const slow = distances.filter(v => !(v > 0)).length / 2;
     let sum = 0.5 * (whole(apart) + whole(together));
     for (let m = 1; m <= SERIES_TERMS; ++m) {
         const alpha = m * Math.PI * height / width;
-        sum += Math.cos(m * Math.PI * x / width) * Math.cos(m * Math.PI * px / width) * (summed(alpha, apart) + summed(alpha, together));
-        if (alpha * nearest > 36)
+        sum += Math.cos(m * Math.PI * x / width) * Math.cos(m * Math.PI * px / width) * (summed(alpha, apart) + summed(alpha, together) - slow / alpha ** 3);
+        // With tension what's taken off leaves a fifth power, 3 β² / (8 α⁵), which takes longer to come to nothing.
+        if (alpha * nearest > 36 && (!beta || !slow || beta * beta < 1e-12 * alpha ** 4))
             break;
     }
+    if (slow)
+        sum += slow * (width / (Math.PI * height)) ** 3 * (cosineCubes(Math.abs(x - px) * Math.PI / width) + cosineCubes((x + px) * Math.PI / width)) / 2;
     return sum * height ** 4;
 }
 
@@ -6690,19 +6868,28 @@ function seriesTable(series, cosines) {
         return table;
     }
     const [width, height] = series.size, tension = series.tension ?? 0;
-    const across = series.places.map(([x]) => Array.from({ length: cosines }, (_, m) => Math.cos(m * Math.PI * x / width)));
-    const down = series.places.map(([, y]) => Array.from({ length: cosines }, (_, n) => Math.cos(n * Math.PI * y / height)));
+    const sums = new Float64Array(cosines * cosines * 4), down = new Float64Array(cosines);
+    series.places.forEach(([x, y], i) => {
+        const [w0, w1, w2, w3] = series.weights[i];
+        for (let n = 0; n < cosines; ++n)
+            down[n] = Math.cos(n * Math.PI * y / height);
+        for (let m = 0, at = 0; m < cosines; ++m) {
+            const across = Math.cos(m * Math.PI * x / width);
+            for (let n = 0; n < cosines; ++n, at += 4) {
+                const wave = across * down[n];
+                sums[at] += wave * w0;
+                sums[at + 1] += wave * w1;
+                sums[at + 2] += wave * w2;
+                sums[at + 3] += wave * w3;
+            }
+        }
+    });
     for (let m = 0; m < cosines; ++m) {
-        for (let n = 0; n < cosines; ++n) {
-            if (!m && !n)
-                continue;
+        for (let n = m ? 0 : 1; n < cosines; ++n) {
             const lambda = (m * Math.PI / width) ** 2 + (n * Math.PI / height) ** 2;
             const scale = (m ? 2 : 1) * (n ? 2 : 1) / (lambda * (lambda + tension * tension));
-            for (let i = 0; i < series.places.length; ++i) {
-                const wave = scale * across[i][m] * down[i][n];
-                for (let k = 0; k < 4; ++k)
-                    table[(m * cosines + n) * 4 + k] += wave * series.weights[i][k];
-            }
+            for (let at = (m * cosines + n) * 4, k = 0; k < 4; ++k)
+                table[at + k] = scale * sums[at + k];
         }
     }
     table.set(series.constant);
@@ -6944,73 +7131,91 @@ function withinStep() {
 const SERIES_MOST = 64;
 const SERIES_COSINES = [8, 16, 32, 64];
 
-// A table's color at a point, 0 to 1 across and down the series' box and on past it, where the cosines repeat the
-// box mirrored. `uniforms` and `table` name a shader's own: the table's size, how many of its cosines to add up, and
-// the table.
-const seriesShader = (uniforms, table) => `
-fn seriesColor(uv: vec2f) -> vec4f {
-    var across: array<f32, ${SERIES_MOST}>;
-    var down: array<f32, ${SERIES_MOST}>;
-    for (var i = 0u; i < ${uniforms}.cut; i++) {
-        across[i] = cos(f32(i) * 3.14159265358979 * uv.x);
-        down[i] = cos(f32(i) * 3.14159265358979 * uv.y);
+// The series is summed one way and then the other. Every pixel in a column has the same cosines across, so the sums
+// over m are done once for the column, which leaves a pixel one sum over n: 64 products with a 64 by 64 table, and
+// not 4096. This sums a grid's columns, and works out the cosines down it for each of its rows. The window is the
+// part of the series' box the grid covers, 0 to 1 across and down it and on past it, where the cosines repeat the
+// box mirrored.
+const SERIES_SUMS_SHADER = `
+struct Sums {
+    window: vec4f,
+    size: vec2u,
+    cosines: u32,
+    cut: u32,
+    balanced: u32,
+}
+@group(0) @binding(0) var<uniform> sums: Sums;
+@group(0) @binding(1) var<storage, read> seriesTable: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> columns: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> rows: array<f32>;
+@compute @workgroup_size(64)
+fn seriesColumns(@builtin(global_invocation_id) id: vec3u) {
+    if (id.x >= sums.size.x || id.y >= sums.cut) {
+        return;
     }
+    let u = sums.window.x + (f32(id.x) + 0.5) / f32(sums.size.x) * sums.window.z;
+    var column = vec4f(0.0);
+    for (var m = 0u; m < sums.cut; m++) {
+        column += seriesTable[m * sums.cosines + id.y] * cos(f32(m) * 3.14159265358979 * u);
+    }
+    columns[id.x * sums.cut + id.y] = column;
+}
+@compute @workgroup_size(64)
+fn seriesRows(@builtin(global_invocation_id) id: vec3u) {
+    if (id.x >= sums.size.y || id.y >= sums.cut) {
+        return;
+    }
+    let v = sums.window.y + (f32(id.x) + 0.5) / f32(sums.size.y) * sums.window.w;
+    rows[id.x * sums.cut + id.y] = cos(f32(id.y) * 3.14159265358979 * v);
+}
+`;
+
+// The series' color at a grid's texel or a view's pixel, from those sums.
+const seriesShader = binding => `
+struct Sums {
+    window: vec4f,
+    size: vec2u,
+    cosines: u32,
+    cut: u32,
+    balanced: u32,
+}
+@group(0) @binding(${binding}) var<uniform> sums: Sums;
+@group(0) @binding(${binding + 1}) var<storage, read> columns: array<vec4f>;
+@group(0) @binding(${binding + 2}) var<storage, read> rows: array<f32>;
+fn seriesColor(at: vec2u) -> vec4f {
     var color = vec4f(0.0);
-    for (var m = 0u; m < ${uniforms}.cut; m++) {
-        var column = vec4f(0.0);
-        for (var n = 0u; n < ${uniforms}.cut; n++) {
-            column += ${table}[m * ${uniforms}.cosines + n] * down[n];
-        }
-        color += column * across[m];
+    for (var n = 0u; n < sums.cut; n++) {
+        color += columns[at.x * sums.cut + n] * rows[at.y * sums.cut + n];
     }
     return color;
 }
 `;
 
-// Writes the series' color into each texel of a grid, at the texel's center. The window is the part of the series'
-// box the grid covers, which is all of it unless the box has grown past the grid. A number shown as the influence is
-// has what's below 0 quartered, so that -1 is as blue as 1 is orange.
+// Writes the series' color into each texel of a grid. A number shown as the influence is has what's below 0
+// quartered, so that -1 is as blue as 1 is orange.
 const SERIES_SHADER = `
-struct Series {
-    window: vec4f,
-    cosines: u32,
-    cut: u32,
-    balanced: u32,
-    padding: u32,
-}
-@group(0) @binding(0) var<uniform> series: Series;
-@group(0) @binding(1) var<storage, read> seriesTable: array<vec4f>;
-@group(0) @binding(2) var seriesOut: texture_storage_2d<rgba32float, write>;
-${limitShader(3)}${seriesShader("series", "seriesTable")}
+@group(0) @binding(3) var seriesOut: texture_storage_2d<rgba32float, write>;
+${limitShader(4)}${seriesShader(0)}
 @compute @workgroup_size(8, 8)
 fn seriesEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = textureDimensions(seriesOut);
-    if (id.x >= size.x || id.y >= size.y) {
+    if (id.x >= sums.size.x || id.y >= sums.size.y) {
         return;
     }
-    var color = limited(seriesColor(series.window.xy + (vec2f(id.xy) + 0.5) / vec2f(size) * series.window.zw));
-    if (series.balanced == 1u && color.r < 0.0) {
+    var color = limited(seriesColor(id.xy));
+    if (sums.balanced == 1u && color.r < 0.0) {
         color = vec4f(color.rgb * 0.25, color.a);
     }
     textureStore(seriesOut, vec2<i32>(id.xy), color);
 }
 `;
 
-// Draws the series itself: each fragment adds up the table's cosines at its pixel's center, and takes the color to
-// the screen as the renderer's own display does. The window is the part of the series' box the view shows, which
-// can be more than the box. Appended to the renderer's shader, for its vertex stage, toSRGB() and ditherNoise().
+// Draws the series itself, at each pixel's center, and takes the color to the screen as the renderer's own display
+// does. Appended to the renderer's shader, for its vertex stage, toSRGB() and ditherNoise().
 const SERIES_PIXEL_SHADER = `
-struct SeriesPixel {
-    window: vec4f,
-    cosines: u32,
-    cut: u32,
-}
-@group(0) @binding(30) var<uniform> seriesPixel: SeriesPixel;
-@group(0) @binding(31) var<storage, read> seriesPixelTable: array<vec4f>;
-${limitShader(32)}${seriesShader("seriesPixel", "seriesPixelTable")}
+${limitShader(33)}${seriesShader(30)}
 @fragment
 fn seriesPixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
-    let color = toSRGB(limited(seriesColor(seriesPixel.window.xy + input.uv * seriesPixel.window.zw)), display.space);
+    let color = toSRGB(limited(seriesColor(min(vec2u(input.uv * vec2f(sums.size)), sums.size - 1u))), display.space);
     let encoded = saturate(color.rgb + (ditherNoise(input.position.xy) - 0.5) / 255.0);
     return vec4<f32>(encoded * color.a, color.a);
 }
@@ -7025,7 +7230,10 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         super(device, options);
         const module = device.createShaderModule({ code: SERIES_SHADER });
         this.seriesPipeline = device.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "seriesEvaluate" } });
-        this.seriesUniforms = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        const sums = device.createShaderModule({ code: SERIES_SUMS_SHADER });
+        this.sumPipelines = ["seriesColumns", "seriesRows"].map(entryPoint => device.createComputePipeline({ layout: "auto", compute: { module: sums, entryPoint } }));
+        // The sums for each level of the grid, and for the view, which is last.
+        this.sums = new Map();
         this.tableBuffer = null;
         const pixelModule = device.createShaderModule({ code: options.shader + SERIES_PIXEL_SHADER });
         this.pixelPipeline = device.createRenderPipeline({
@@ -7034,8 +7242,40 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
             fragment: { module: pixelModule, entryPoint: "seriesPixelFragment", targets: [{ format: options.format }] },
             primitive: { topology: "triangle-list" },
         });
-        this.pixelUniforms = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
         this.limitUniforms = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    }
+
+    // Sums the series one way for a grid `width` by `height` over the part `shown` of its box, into buffers kept for
+    // `name`, and returns the bindings that read them, from `binding` on.
+    encodeSums(pass, name, shown, width, height, binding) {
+        const { device } = this, { cosines, cut, balanced } = this.gradient.series;
+        let kept = this.sums.get(name);
+        const room = (buffer, size) => buffer && buffer.size >= size;
+        if (!kept || !room(kept.columns, width * cut * 16) || !room(kept.rows, height * cut * 4)) {
+            kept?.columns.destroy();
+            kept?.rows.destroy();
+            kept?.uniforms.destroy();
+            this.bindGroups.clear();
+            const storage = size => device.createBuffer({ size, usage: GPUBufferUsage.STORAGE });
+            kept = {
+                columns: storage(width * cut * 16), rows: storage(height * cut * 4),
+                uniforms: device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+            };
+            this.sums.set(name, kept);
+        }
+        const uniforms = new ArrayBuffer(48);
+        new Float32Array(uniforms, 0, 4).set(shown);
+        new Uint32Array(uniforms, 16, 5).set([width, height, cosines, cut, balanced ? 1 : 0]);
+        device.queue.writeBuffer(kept.uniforms, 0, uniforms);
+        this.sumPipelines.forEach((pipeline, i) => {
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0, this.bindGroup(pipeline, [
+                { binding: 0, resource: { buffer: kept.uniforms } },
+                ...(i ? [{ binding: 3, resource: { buffer: kept.rows } }] : [{ binding: 1, resource: { buffer: this.tableBuffer } }, { binding: 2, resource: { buffer: kept.columns } }]),
+            ]));
+            pass.dispatchWorkgroups(Math.ceil((i ? height : width) / 64), cut);
+        });
+        return [kept.uniforms, kept.columns, kept.rows].map((buffer, i) => ({ binding: binding + i, resource: { buffer } }));
     }
 
     encode(encoder, view, width, height) {
@@ -7047,19 +7287,19 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         new Uint32Array(display, 0, 4).set([gradient.space, gradient.outputIsDisplayP3 ?? 0, gradient.gamutMapping ?? 0, 0]);
         new Float32Array(display, 16, 4).set(gradient.window ?? [0, 0, 1, 1]);
         device.queue.writeBuffer(this.displayUniforms, 0, display);
-        const uniforms = new ArrayBuffer(32);
-        new Float32Array(uniforms, 0, 4).set(gradient.shown);
-        new Uint32Array(uniforms, 16, 2).set([gradient.series.cosines, gradient.series.cut]);
-        device.queue.writeBuffer(this.pixelUniforms, 0, uniforms);
+        // With open edges the renderer's box is larger than the view, which shows a window of it.
+        const [, , across, down] = gradient.window ?? [0, 0, 1, 1];
+        const summing = encoder.beginComputePass();
+        const sums = this.encodeSums(summing, "view", gradient.shown, Math.max(1, Math.round(width * across)), Math.max(1, Math.round(height * down)), 30);
+        summing.end();
         const pass = encoder.beginRenderPass({
             colorAttachments: [{ view, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: "clear", storeOp: "store" }],
         });
         pass.setPipeline(this.pixelPipeline);
         pass.setBindGroup(0, this.bindGroup(this.pixelPipeline, [
             { binding: 0, resource: { buffer: this.displayUniforms } },
-            { binding: 30, resource: { buffer: this.pixelUniforms } },
-            { binding: 31, resource: { buffer: this.tableBuffer } },
-            { binding: 32, resource: { buffer: this.limitUniforms } },
+            ...sums,
+            { binding: 33, resource: { buffer: this.limitUniforms } },
         ]));
         pass.draw(3);
         pass.end();
@@ -7075,23 +7315,18 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         if (gradient.isEmpty) {
             this.fill(levels[0], [0, 0, 0, 0]);
         } else {
-            const { cosines, cut, balanced } = gradient.series;
-            const uniforms = new ArrayBuffer(32);
-            new Float32Array(uniforms, 0, 4).set(gradient.seriesGrid);
-            new Uint32Array(uniforms, 16, 4).set([cosines, cut, balanced ? 1 : 0, 0]);
-            device.queue.writeBuffer(this.seriesUniforms, 0, uniforms);
-            this.tableBuffer = this.storageBuffer(this.tableBuffer, gradient.series.table ?? seriesTable(gradient.series, cosines));
+            this.tableBuffer = this.storageBuffer(this.tableBuffer, gradient.series.table ?? seriesTable(gradient.series, gradient.series.cosines));
             for (let index = 0; index < levels.length; index++) {
                 const level = levels[index];
                 // What the stops hold, for the visualizations: the texel each is in.
                 this.holdLevel(index);
                 level.values.current = 0;
+                const sums = this.encodeSums(this.pass, index, gradient.seriesGrid, level.width, level.height, 0);
                 this.pass.setPipeline(this.seriesPipeline);
                 this.pass.setBindGroup(0, this.bindGroup(this.seriesPipeline, [
-                    { binding: 0, resource: { buffer: this.seriesUniforms } },
-                    { binding: 1, resource: { buffer: this.tableBuffer } },
-                    { binding: 2, resource: this.view(level.values.textures[0]) },
-                    { binding: 3, resource: { buffer: this.limitUniforms } },
+                    ...sums,
+                    { binding: 3, resource: this.view(level.values.textures[0]) },
+                    { binding: 4, resource: { buffer: this.limitUniforms } },
                 ]));
                 this.pass.dispatchWorkgroups(Math.ceil(level.width / 8), Math.ceil(level.height / 8));
             }
@@ -7390,14 +7625,14 @@ const stopColors = () => rendererColors(state.stops.map(stop => interpolationCom
 
 // The spline a box's renderer takes: for the gradient, the part of it the view shows; for its second renderer, the
 // selected stop's influence, or U(r) around it.
-function rendererSpline(colors, scalar) {
+function rendererSpline(colors, scalar, model) {
     // The gradient's own is the one the overlay and the numbers have, solved within the stops' colors if that's
     // chosen; the influence's is fit to its own colors and left as it is.
     if (scalar) {
-        const spline = fitSpline(colors);
+        const spline = fitSpline(colors, false, model === "definition");
         return state.view === "basis" ? basisSpline(spline) : spline;
     }
-    return viewSpline(currentSpline());
+    return model === "definition" ? currentSpline(model) : viewSpline(currentSpline());
 }
 
 // The part of a series the chosen view shows: all of it, the constant and the selected stop's term, or the first
@@ -7478,7 +7713,7 @@ const seriesShows = view => view.model === "series" && (state.view === "table" |
 function gradientData(model, influence = false) {
     // For the influence, the selected stop is 1 and the others 0, in srgb-linear.
     const colors = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : stopColors();
-    const formula = model === "spline" || model === "series" || isAverage(model);
+    const formula = isSpline(model) || model === "series" || isAverage(model);
     const points = [];
     state.stops.forEach((stop, i) => points.push(...colors[i], ...(model === "series" ? seriesPoint(stop) : stop.p), formula ? 0 : spreadRadius(stop), 0));
     const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
@@ -7489,7 +7724,7 @@ function gradientData(model, influence = false) {
         space: influence ? spaceIndex("srgb-linear") : spaceIndex(state.space), resolution: solveResolution(), model,
         isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
         isOpaque: colors.every(c => c[3] >= 1),
-        ...(model === "spline" ? { spline: rendererSpline(colors, influence), perPixel, limit } : {}),
+        ...(isSpline(model) ? { spline: rendererSpline(colors, influence, model), perPixel, limit: model === "spline" ? limit : null } : {}),
         ...(isAverage(model) ? { average: averageCenters(colors, model), perPixel } : {}),
         // The parts of the series' box the grid covers and the view shows. Among its mirror images the series' box
         // is the middle third of what's drawn, which only the table draws.
@@ -8769,7 +9004,7 @@ const MODEL_ABOUT = {
         note: "A stiff sheet laid over thin pegs on an endless plane. It passes exactly through every stop, bends as little as it can between them, and beyond them keeps going in a straight line. It's a formula of the stops, worked out here at every pixel, as WebKit draws it, or at each texel of the grid the other models solve on. Tension, in Settings, makes it the spline in tension (∆²u − τ²∆u = 0, in the whole plane): U becomes K0(τr) + ln(τr/2) + γ, the linear part a constant, and far from the stops the sheet is a skin with no slope to carry on, so it goes far less past the stops' colors and is the same in any box.",
         pros: ["Exact, so every engine can match", "The smoothest possible blend", "Nothing to tune: no grid, no stop size, no edges", "Cheap to draw, and what freeform-gradient() draws in WebKit", "Stops can go anywhere, even outside the box"],
         cons: ["Overshoots, often far", "Runs away in straight lines past the stops", "Every stop affects the whole box", "Needs special cases for one stop, stops on a line, and stops in the same place", "Cost grows with the number of stops", "No room for a spread, or for lines"],
-        source: "Duchon's <a href=\"https://doi.org/10.1007/BFb0086566\" target=\"_blank\" rel=\"noopener\">thin-plate splines</a> (1977), brought to graphics by Bookstein in <a href=\"https://doi.org/10.1109/34.24792\" target=\"_blank\" rel=\"noopener\">“Principal Warps”</a> (1989). It's a closed-form formula over the whole plane.",
+        source: "Made here, from the thin plate spline, the spline in tension and the hull of the stops' colors. docs/freeform.md in this editor's repository argues for each choice.",
         spec: "A spec would define the formula, how positions are normalized, and what happens when stops share a position or sit on a line. Nothing depends on resolution, so engines can match each other apart from rounding.",
     },
     series: {
@@ -8799,6 +9034,13 @@ const MODEL_ABOUT = {
         cons: ["Level at every stop, so a stop put on a slope makes a small flat there", "A stop added in the color already there changes the gradient around it", "Cost grows with the number of stops", "Two numbers were chosen by measuring: how sharply stops hide each other, and how fast a stop's color falls away"],
         source: "Made here, from Shepard's average (1968) and the Voronoi cell a point would have among the stops, which natural neighbor interpolation shares colors by (Sibson, 1981).",
         spec: "A spec would give the formula, its two numbers, and whether the directions are a count or an integral. Nothing depends on a grid or a solver.",
+    },
+    definition: {
+        note: "What we'd propose a freeform gradient be: of all the sheets through the stops whose every color is a mix of the stops', the one that bends and stretches least. It's the thin plate spline with a tension of 1 in the box's shorter side, solved within the hull of the stops' colors. Where the plain sheet would leave the hull, points are added that push it back in, the dark dots. It's then a formula, summed at every pixel. The settings under Splines and averages, but how it's drawn, are for the other models and don't change it.",
+        pros: ["Never overshoots: every color is a mix of the stops'", "Smooth at the stops, with no peaks", "A stop added in the color already there changes next to nothing", "Doesn't depend on the box's edges, and stops can go outside it", "Said in one sentence, whatever solves it"],
+        cons: ["The most to solve: rounds of finding where the sheet has to be held", "Fifty to two hundred terms to sum at a pixel, where the thin plate spline has one for each stop", "Held at places on a grid, so it's within the hull to a tolerance", "No weights yet"],
+        source: "Duchon's thin plate splines (1977) and Franke's splines in tension (1985), with the bounds added as in shape-constrained smoothing.",
+        spec: "A spec would give the sentence, the tension, and how close to it an engine has to come. How it's solved would be up to the engine.",
     },
     harmonic: {
         note: "A stretched membrane (∆u = 0) held at the stops. It forms a tent at each one, and never goes past the stops' colors. It's solved on a grid, coarse to fine.",
@@ -8979,8 +9221,8 @@ function drawRings(ctx, toPixels) {
 }
 
 // The same for the spline.
-function drawSplineRings(ctx, toPixels) {
-    const spline = currentSpline();
+function drawSplineRings(ctx, toPixels, model) {
+    const spline = currentSpline(model);
     const [sx, sy] = spline.boxScale;
     spline.centers.forEach(([x, y], i) => {
         if (!spline.rings[i])
@@ -9110,8 +9352,8 @@ function drawOverlay(view) {
         drawReflections(ctx, toPixels);
         drawRings(ctx, toPixels);
     }
-    if (view.model === "spline")
-        drawSplineRings(ctx, toPixels);
+    if (isSpline(view.model))
+        drawSplineRings(ctx, toPixels, view.model);
 
     const selected = selection !== null ? state.stops[selection] : null;
     if (selected && hasSpread(view)) {
@@ -9184,13 +9426,14 @@ function hitTest(view, point) {
 }
 
 // The color a new stop takes. While the thin plate spline is shown it's the spline's color there, so the spline
-// changes as little as it can; failing that the biharmonic series', if it's shown, and then the shadowed average's; otherwise
+// changes as little as it can; failing that the definition's, if it's shown, then the biharmonic series', and then the shadowed average's; otherwise
 // the stops' colors around it, weighted by the inverse square of how far each is.
 function colorAt(p) {
     if (!state.stops.length)
         return "#7f7f7f";
-    if (state.models.includes("spline")) {
-        const { rgb, alpha } = appearance(splineColor(currentSpline(), p), state.space);
+    const spline = state.models.find(isSpline);
+    if (spline) {
+        const { rgb, alpha } = appearance(splineColor(currentSpline(spline), p), state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
     }
@@ -9332,7 +9575,7 @@ function updateControls() {
     $("showStops").checked = state.showStops;
     $("stopSize").value = state.stopSize;
     $("splineDrawing").value = state.splineDrawing;
-    const formulas = ["spline", "series", "average", "shadowed"].some(model => state.models.includes(model));
+    const formulas = ["spline", "series", "average", "shadowed", "definition"].some(model => state.models.includes(model));
     $("splineDrawingRow").hidden = !formulas;
     $("splineHeading").hidden = !formulas;
     $("power").value = String(state.power);
@@ -10033,7 +10276,7 @@ dropTarget.addEventListener("drop", event => {
 // With another model first, a made-up one, in which the series is biharmonic, with its tension if it has any, and
 // its spreads if its stops hold discs:
 //
-//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> [ stops | nearest ]? ]? | harmonic | average | shadowed ] in <space> , <stop># )
+//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> [ stops | nearest ]? ]? | harmonic | average | shadowed | definition ] in <space> , <stop># )
 //   <stop> = <color> <position> [ spread <percentage> ]? [ / <number> ]?
 
 const number = v => String(Math.round(v * 100) / 100 || 0);
@@ -10238,8 +10481,8 @@ EXTRA.numbers = (view, readout) => {
         text += state.limit === "ease" ? " Eased into the stops' colors, component by component." : " Clamped to the stops' colors, component by component.";
     if (view.model === "series" && solvesWithin() && within)
         text += ` Solved within the stops' colors, component by component, at ${within.N} by ${within.N} samples: ${within.steps} steps, ${within.settled ? (within.steps >= WITHIN_MOST_STEPS ? "and stopped there" : "and settled") : `still settling, its two copies ${within.apart.toFixed(4)} apart`}. Between samples the table can be a little past them.`;
-    if (view.model === "spline" && currentSpline().within?.hull) {
-        const { added, rounds, finished, hull } = currentSpline().within;
+    if (isSpline(view.model) && currentSpline(view.model).within?.hull) {
+        const { added, rounds, finished, hull } = currentSpline(view.model).within;
         const shape = hull.dimension === 1 ? "a line between two colors" : hull.dimension === 2 ? `a polygon of ${hull.faces} edges` : `${hull.faces} faces`;
         text += added
             ? ` Solved within the hull of the stops' colors, ${shape}: every color is a mix of the stops'. ${added} added point${added === 1 ? "" : "s"}, the dark dots, hold${added === 1 ? "s" : ""} it there${hull.holds > added ? `, ${hull.holds - added} at more than one face` : ""}, each pushing straight in from the face it's at, in all the components at once. Found in ${rounds} round${rounds === 1 ? "" : "s"}${finished ? "" : ", and stopped there"}. It's within to ${WITHIN_SPLINE_TOLERANCE} of each component's range at the places looked at, a grid of ${WITHIN_SPLINE_GRID} to the box's shorter side, and can be a little more outside between them.`

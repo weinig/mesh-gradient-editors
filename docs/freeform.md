@@ -70,9 +70,10 @@ with λ under 0; else hold the places furthest outside, each at the face it's fu
   component's range after fitting, the same edit moves a gradient by up to 0.7.
 - **Two stops brought together become one:** 0.006 from the gradient with one, at a thousandth of the way apart.
 - **It doesn't depend on which axes the space has,** or on any other mix of the components.
-- **It's drawn as a sum at each pixel,** after a solve of 1 to 26 milliseconds in script for the editor's presets
-  of 2 to 8 stops, with 16 to 88 places held in 8 to 25 rounds. Ten stops with alpha take up to 233 holds, and
-  0.15 seconds but for one that took 0.65.
+- **It's drawn as a sum at each pixel,** or at a texel for every 8 by 8 pixels and scaled up, after a solve of 0.4 to
+  11 milliseconds in script for the editor's presets of 2 to 8 stops, with 16 to 88 places held in 8 to 25 rounds.
+  Sixteen stops with alpha reach the most holds the editor allows, 240, in 52 milliseconds. `prototypes/fast` has
+  the times.
 
 ## What it isn't
 

@@ -33,6 +33,9 @@ the box's four corner texels resist. And a point of no radius holds exactly the 
 the slope there, and with natural edges two such points make a linear ramp and three a plane. The texel is held at
 its center, so the biharmonic is solved twice: the second time each center is held off its point's color by as much
 as the first solution differs between the center and the point, which puts the point's color at the point itself.
+The second solve holds the same texels, so it keeps the first's coarser levels and starts from its solution, and 8 steps
+of conjugate gradients finish it. With natural edges or tears it's still solved from nothing: started from the first's
+solution, it kept that solution's error in the twist.
 
 Sixth, a segment's two-sidedness may be 2, for a tear, as Finch et al.'s: it holds its colors on the texel either side
 of each edge of the grid it crosses, and the biharmonic leaves the slope across it free. What tears hold is the

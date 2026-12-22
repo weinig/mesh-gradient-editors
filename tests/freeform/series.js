@@ -84,7 +84,7 @@ test("the biharmonic grid settles on the series as it gets finer", async t => {
     set("numbers", true);
     set("edges", "mirrored");
     set("stopSize", "texel");
-    await preset("Scattered sunset");
+    await preset("Six stops");
     // Only the two boxes, so that each is wide enough for a grid of 512.
     state.models = ["series", "biharmonic"];
     changed();
@@ -101,9 +101,10 @@ test("the biharmonic grid settles on the series as it gets finer", async t => {
         return worst;
     };
     const coarse = await apart("128"), fine = await apart("512");
-    // The grid's solve is in single precision in a fixed number of steps: from 0.001 to 0.007 here, as the box's
-    // size and so the grid's rows change.
-    t.below(fine, 0.012, "at 512 texels, the worst difference from the series");
+    // The grid's solve is in single precision, whose noise at 512 is from 0.0007 to 0.002 here, as the box's size and so
+    // the grid's rows change. Coarser than that, at 128, it's 0.003 off. With stops nearer an edge or each other the
+    // noise is up to 0.014, and can be more than the coarse grid is off.
+    t.below(fine, 0.003, "at 512 texels, the worst difference from the series");
     t.below(fine, coarse, `and less than at 128 (${coarse.toFixed(5)})`);
     await sleep(300);
     t.ok(/At most [\d.e-]+ from the biharmonic series/.test(views[box("biharmonic")].numbers.textContent), "the grid's numbers say how far it is from the series");

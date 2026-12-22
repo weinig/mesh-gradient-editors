@@ -1137,6 +1137,8 @@ const biharmonicSmoothing = 4;
 const galerkinSmoothing = 4;
 const biharmonicCycles = 1;
 const finestBiharmonicCycles = 16;
+// And once its points' texels are held at their second colors, starting from its first solution.
+const refiningBiharmonicCycles = 8;
 const twoSidedBiharmonicCycles = 4;
 // With natural edges the finest level takes more steps, its residual formed afresh every few.
 const naturalBiharmonicCycles = 40;
@@ -1328,6 +1330,7 @@ class WebGPUFreeformGradientRenderer {
     // for measuring.
     this.finestSteps = null;
     this.finestRestart = null;
+    this.finestRefining = null;
     const rows = backgroundRows();
     this.backgroundRows = device.createBuffer({
       size: rows.byteLength, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true,
@@ -1647,7 +1650,13 @@ class WebGPUFreeformGradientRenderer {
           // A point of no radius holds the texel it's in, at the texel's center. Solved again, with each center
           // held off its point's color by as much as this solution slopes between the two, the point itself has its
           // color, wherever in the texel it is.
-          if (this.hasThinPoints) {
+          // The same texels are held, so the levels below stand as they are, and it starts from this solution, which
+          // is near it: conjugate gradients alone finish it, and in fewer steps. But not with natural edges or tears,
+          // where they would keep what this solution has wrong of a twist too faint for them.
+          if (this.hasThinPoints && levels.length > 1 && !gradient.naturalEdges && !this.hasTears) {
+            this.holdLevel(0, 3);
+            this.encodeConjugateGradients(this.finestRefining ?? refiningBiharmonicCycles, this.finestRestart ?? 0);
+          } else if (this.hasThinPoints) {
             holdLevels(3);
             this.encodeBiharmonic();
           }
