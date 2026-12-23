@@ -1,8 +1,8 @@
-// The definition's own box: the spline with a tension of 1, within the hull of the stops' colors.
+// The bounded spline's own box: the spline with a tension of 1, within the hull of the stops' colors.
 
 const DEFINITION = MODELS.indexOf("definition");
 
-test("the definition's box is the spline with its settings, whatever the spline's own are", async t => {
+test("the bounded spline's box is the spline with its settings, whatever the spline's own are", async t => {
     state.models = ["spline", "definition"];
     set("space", "srgb");
     set("numbers", true);
@@ -28,14 +28,14 @@ test("the definition's box is the spline with its settings, whatever the spline'
     t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
 });
 
-test("the definition is in the CSS, the numbers and a new stop's color, and drawn alike both ways", async t => {
+test("the bounded spline is in the CSS, the numbers and a new stop's color, and drawn alike both ways", async t => {
     state.models = ["definition"];
     set("space", "srgb");
     set("numbers", true);
     await preset("Six stops");
     set("splineDrawing", "pixel");
     await grab(DEFINITION);
-    t.ok(/freeform-gradient\(definition in srgb,/.test(cssText()), "the CSS names it");
+    t.ok(/freeform-gradient\(bounded-spline in srgb,/.test(cssText()), "the CSS names it");
     t.ok(/Solved within the hull of the stops' colors/.test(EXTRA.numbers(views[DEFINITION], await grab(DEFINITION))), "the numbers say how it was solved");
     const p = [0.42, 0.37], { rgb } = appearance(splineColor(currentSpline("definition"), p), state.space), added = parseColor(colorAt(p)).c;
     t.below(Math.max(...rgb.map((v, k) => Math.abs(v - added[k]))), 1 / 255, "a new stop takes its color there");

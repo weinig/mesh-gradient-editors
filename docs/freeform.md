@@ -1,9 +1,9 @@
 # A freeform gradient: a definition to argue with
 
 This says what one candidate for a gradient from scattered stops is, exactly enough that two engines could be held
-to it. It's what the freeform editor draws as the spline with Past the stops: Solved within their hull, and what
-`prototypes/tension-spline`, `prototypes/obstacle` and `prototypes/added-points` led to. Every choice in it that
-could have gone another way is listed at the end, with what's known about it.
+to it. It's what the freeform editor draws as Bounded spline, and what `prototypes/tension-spline`,
+`prototypes/obstacle` and `prototypes/added-points` led to. Every choice in it that could have gone another way is
+listed at the end, with what's known about it.
 
 ## What it takes
 

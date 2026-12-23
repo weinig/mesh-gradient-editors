@@ -7,9 +7,10 @@ test("nine boxes, the thin plate spline first, and four shown to start with", as
     t.equal(views[4].renderer.constructor.name, "AverageRenderer", "the average's renderer");
     t.equal(views[0].renderer.constructor.name, "SplineRenderer", "the spline's renderer");
     t.equal(views[1].renderer.constructor.name, "SeriesRenderer", "the series' renderer");
-    t.equal(views[2].renderer.constructor.name, "WebGPUFreeformGradientRenderer", "the biharmonic grid's renderer");
+    t.equal(views[2].renderer.constructor.name, "BiharmonicRenderer", "the biharmonic grid's renderer");
+    t.equal(views[3].renderer.constructor.name, "HarmonicRenderer", "the harmonic grid's renderer");
     const buttons = [...document.querySelectorAll("#modelBar button")];
-    t.equal(buttons.map(button => button.textContent).join("|"), "Thin plate spline|Biharmonic series|Biharmonic grid|Harmonic grid|Weighted average|Shadowed average|The definition|Stand‑in|Bounded biharmonic", "the model buttons");
+    t.equal(buttons.map(button => button.textContent).join("|"), "Thin plate spline|Biharmonic series|Biharmonic grid|Harmonic grid|Weighted average|Shadowed average|Bounded spline|Balanced average|Bounded biharmonic", "the model buttons");
     t.ok($("output").value.startsWith("background-image: freeform-gradient(in oklab,"), "the CSS is the spline's by default");
     set("space", "srgb");
     t.ok(cssText().startsWith("background-image: freeform-gradient(#"), "with no interpolation method when it's the one WebKit would choose");

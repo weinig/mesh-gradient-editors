@@ -99,9 +99,9 @@ Drawn small and scaled up to 2048 by 1366, the most it's off over the presets. A
 | A quarter each way | 0.0017 | 0.0009 | 0.20 ms |
 | An eighth | 0.0048 | 0.0027 | 0.13 ms |
 
-It's in the freeform editor as Stand-in, with μ and β to choose. There it solves the stops with a share over 0.0001
-together, for 16 rounds at most: with this page's settings it was 0.005 off on 15 stops in a lattice. With more than 16
-stops it's drawn from the editor's grid.
+It's in the freeform editor as Balanced average, with μ and β to choose. There it solves the stops with a share over
+0.0001 together, for 16 rounds at most: with this page's settings it was 0.005 off on 15 stops in a lattice. With more
+than 16 stops it's drawn from the editor's grid.
 
 ## What's wrong with it
 

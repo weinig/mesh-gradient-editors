@@ -1,4 +1,4 @@
-// The stand-in, the bounded biharmonic, and what the models that mix the stops' colors have in common.
+// The balanced average, the bounded biharmonic, and what the models that mix the stops' colors have in common.
 
 const STANDIN = MODELS.indexOf("standin"), BOUNDED = MODELS.indexOf("bounded");
 
@@ -30,7 +30,7 @@ function pastStopsBy(readout, colors) {
     return past;
 }
 
-test("the stand-in's box is its answer in double precision, weights and options too, within the stops' colors", async t => {
+test("the balanced average's box is its answer in double precision, weights and options too, within the stops' colors", async t => {
     state.models = ["standin"];
     set("space", "srgb");
     set("numbers", true);
@@ -47,7 +47,7 @@ test("the stand-in's box is its answer in double precision, weights and options 
     t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
 });
 
-test("the stand-in draws from the grid with many stops, and at every pixel with few", async t => {
+test("the balanced average draws from the grid with many stops, and at every pixel with few", async t => {
     state.models = ["standin"];
     await preset("Pinwheel");
     await sleep(400);
@@ -123,7 +123,7 @@ test("solving again slowly starts over and settles where it was", async t => {
 test("a weight counts the same way in every model that takes one", async t => {
     await preset("Six stops");
     await settleShares();
-    for (const model of ["average", "shadowed", "standin", "bounded"]) {
+    for (const model of ["average", "shadowed", "standin", "bounded", "spline", "series"]) {
         const share = weight => {
             state.stops[1].weight = weight;
             let sum = 0;
@@ -184,20 +184,20 @@ test("each model's settings show when it does, and a field no model shown uses s
         state.models = models;
         changed();
         updateControls();
-        return ["splineDrawingRow", "cosinesRow", "limitRow", "seriesStopsRow", "tensionRow", "outsideRow", "powerRow", "shadowSharpnessRow", "standBlendRow", "stopSizeRow", "mixRow", "settleRow", "weightNote", "spreadNote"]
+        return ["splineDrawingRow", "cosinesRow", "limitRow", "seriesStopsRow", "tensionRow", "outsideRow", "powerRow", "shadowSharpnessRow", "standBlendRow", "stopSizeRow", "mixRow", "settleRow", "spreadNote"]
             .filter(id => !$(id).hidden).map(id => id.replace("Row", "")).join();
     };
-    t.equal(rows(["spline"]), "splineDrawing,limit,seriesStops,tension,mix,weightNote,spreadNote", "the spline's");
-    t.equal(rows(["series"]), "splineDrawing,cosines,limit,seriesStops,tension,outside,mix,weightNote,spreadNote", "the series'");
-    t.equal(rows(["harmonic"]), "stopSize,weightNote", "a grid's");
+    t.equal(rows(["spline"]), "splineDrawing,limit,seriesStops,tension,mix,spreadNote", "the spline's");
+    t.equal(rows(["series"]), "splineDrawing,cosines,limit,seriesStops,tension,outside,mix,spreadNote", "the series'");
+    t.equal(rows(["harmonic"]), "stopSize", "a grid's");
     t.equal(rows(["average"]), "splineDrawing,power,mix,spreadNote", "the weighted average's");
     t.equal(rows(["shadowed"]), "splineDrawing,shadowSharpness,mix,spreadNote", "the shadowed average's");
-    t.equal(rows(["definition"]), "splineDrawing,weightNote,spreadNote", "the definition's");
-    t.equal(rows(["standin"]), "splineDrawing,standBlend,mix,spreadNote", "the stand-in's");
+    t.equal(rows(["definition"]), "splineDrawing,spreadNote", "the bounded spline's");
+    t.equal(rows(["standin"]), "splineDrawing,standBlend,mix,spreadNote", "the balanced average's");
     t.equal(rows(["bounded"]), "splineDrawing,cosines,seriesStops,tension,outside,mix,settle,spreadNote", "the bounded biharmonic's");
 });
 
-test("the definition before it's held goes past the stops, and isn't the definition", async t => {
+test("the bounded spline before it's held goes past the stops, and isn't the bounded spline", async t => {
     const at = MODELS.indexOf("definition");
     state.models = ["definition"];
     set("space", "srgb");
@@ -207,7 +207,7 @@ test("the definition before it's held goes past the stops, and isn't the definit
     set("view", "unheld");
     const unheld = await grab(at);
     t.above(pastStopsBy(unheld, stopColors()), 0.05, "it goes past");
-    t.below(pastStopsBy(held, stopColors()), 0.01, "where the definition doesn't");
+    t.below(pastStopsBy(held, stopColors()), 0.01, "where the bounded spline doesn't");
     t.above(difference(held.values, unheld.values), 0.05, "they differ");
     state.models = ["spline"];
     t.ok(!viewAvailable("unheld") && !viewAvailable("territory"), "neither it nor territories are offered for the spline alone");

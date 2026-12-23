@@ -1,9 +1,9 @@
 {
     "TITLE": "freeform-gradient() Editor",
-    "MODELS": [["spline", "Thin plate spline", "SPLINE_NOTE"], ["series", "Biharmonic series", "SERIES_NOTE"], ["biharmonic", "Biharmonic grid", "BIHARMONIC_NOTE"], ["harmonic", "Harmonic grid", "HARMONIC_NOTE"], ["average", "Weighted average", "AVERAGE_NOTE"], ["shadowed", "Shadowed average", "SHADOWED_NOTE"], ["definition", "The definition", "DEFINITION_NOTE"], ["standin", "Stand‑in", "STANDIN_NOTE"], ["bounded", "Bounded biharmonic", "BOUNDED_NOTE"]],
+    "MODELS": [["spline", "Thin plate spline", "SPLINE_NOTE"], ["series", "Biharmonic series", "SERIES_NOTE"], ["biharmonic", "Biharmonic grid", "BIHARMONIC_NOTE"], ["harmonic", "Harmonic grid", "HARMONIC_NOTE"], ["average", "Weighted average", "AVERAGE_NOTE"], ["shadowed", "Shadowed average", "SHADOWED_NOTE"], ["definition", "Bounded spline", "DEFINITION_NOTE"], ["standin", "Balanced average", "STANDIN_NOTE"], ["bounded", "Bounded biharmonic", "BOUNDED_NOTE"]],
     "SHOW_ID": "showStops",
     "SHOW_LABEL": "Show the stops",
-    "SPLINE_NOTE": "What WebKit draws. A stiff sheet over the whole plane, through every stop exactly: a formula, with no grid and no edges. Past the stops it keeps going in a straight line.",
+    "SPLINE_NOTE": "What WebKit draws, but for weights. A stiff sheet over the whole plane, through every stop exactly: a formula, with no grid and no edges. Past the stops it keeps going in a straight line.",
     "BIHARMONIC_NOTE": "The same sheet again, solved on a grid: with Mirrored edges and stops that hold One texel it settles on the series as the grid gets finer. A grid can also give a stop a disc, and other edges.",
     "HARMONIC_NOTE": "A stretched membrane held at the stops: never overshoots, but creased at each one.",
     "HOLDERS": "stops",
@@ -13,8 +13,8 @@
     "ITEM": "stop",
     "SERIES_NOTE": "The same stiff sheet in a box whose edges are mirrors, through every stop exactly: a formula, a small table of cosines, with no grid. It stays within the box and meets each edge flat.",
     "AVERAGE_NOTE": "An average of the stops' colors, each weighted by how near it is: a formula that can't overshoot, but flat at every stop, with no slope carried past them.",
-    "SHADOWED_NOTE": "The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, has nothing to solve, and takes a weight for each stop.",
+    "SHADOWED_NOTE": "The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, and has nothing to solve.",
     "DEFINITION_NOTE": "The sheet that bends and stretches least of those whose every color is a mix of the stops'. Smooth at the stops, and it can't overshoot. The dark dots are where it had to be held.",
-    "STANDIN_NOTE": "The mix of stops that best stands in for each point: a stop counts by how near it is, and stops near each other count as one. It can't overshoot, has nothing to solve ahead, and takes a weight for each stop.",
-    "BOUNDED_NOTE": "A share of every point for each stop, never under 0 and adding up to 1, bending as little as they can. It can't overshoot, and takes a weight for each stop, but it has to be solved when a stop moves."
+    "STANDIN_NOTE": "The mix of stops that best stands in for each point: a stop counts by how near it is, and stops near each other count as one. It can't overshoot, and has nothing to solve ahead.",
+    "BOUNDED_NOTE": "A share of every point for each stop, never under 0 and adding up to 1, bending as little as they can. It can't overshoot, but it has to be solved when a stop moves."
 }

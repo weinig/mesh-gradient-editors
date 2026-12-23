@@ -420,8 +420,8 @@ input.percent { width: 64px; }
                 <button data-model="harmonic">Harmonic grid</button>
                 <button data-model="average">Weighted average</button>
                 <button data-model="shadowed">Shadowed average</button>
-                <button data-model="definition">The definition</button>
-                <button data-model="standin">Stand‑in</button>
+                <button data-model="definition">Bounded spline</button>
+                <button data-model="standin">Balanced average</button>
                 <button data-model="bounded">Bounded biharmonic</button>
             </div>
             <button id="aboutButton" title="Show how each model works, its pros and cons, where it comes from, and what a spec would need, under each box.">About the models</button>
@@ -432,7 +432,7 @@ input.percent { width: 64px; }
                     <canvas class="gpu"></canvas>
                     <canvas class="overlay"></canvas>
                 </div>
-                <figcaption><b>Thin plate spline</b><span class="note">What WebKit draws. A stiff sheet over the whole plane, through every stop exactly: a formula, with no grid and no edges. Past the stops it keeps going in a straight line.</span></figcaption>
+                <figcaption><b>Thin plate spline</b><span class="note">What WebKit draws, but for weights. A stiff sheet over the whole plane, through every stop exactly: a formula, with no grid and no edges. Past the stops it keeps going in a straight line.</span></figcaption>
                 <p class="numbers note" hidden></p>
                 <canvas class="plot" hidden></canvas>
                 <canvas class="sheet" hidden></canvas>
@@ -542,7 +542,7 @@ input.percent { width: 64px; }
                     <canvas class="gpu"></canvas>
                     <canvas class="overlay"></canvas>
                 </div>
-                <figcaption><b>Shadowed average</b><span class="note">The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, has nothing to solve, and takes a weight for each stop.</span></figcaption>
+                <figcaption><b>Shadowed average</b><span class="note">The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, and has nothing to solve.</span></figcaption>
                 <p class="numbers note" hidden></p>
                 <canvas class="plot" hidden></canvas>
                 <canvas class="sheet" hidden></canvas>
@@ -564,7 +564,7 @@ input.percent { width: 64px; }
                     <canvas class="gpu"></canvas>
                     <canvas class="overlay"></canvas>
                 </div>
-                <figcaption><b>The definition</b><span class="note">The sheet that bends and stretches least of those whose every color is a mix of the stops'. Smooth at the stops, and it can't overshoot. The dark dots are where it had to be held.</span></figcaption>
+                <figcaption><b>Bounded spline</b><span class="note">The sheet that bends and stretches least of those whose every color is a mix of the stops'. Smooth at the stops, and it can't overshoot. The dark dots are where it had to be held.</span></figcaption>
                 <p class="numbers note" hidden></p>
                 <canvas class="plot" hidden></canvas>
                 <canvas class="sheet" hidden></canvas>
@@ -586,7 +586,7 @@ input.percent { width: 64px; }
                     <canvas class="gpu"></canvas>
                     <canvas class="overlay"></canvas>
                 </div>
-                <figcaption><b>Stand‑in</b><span class="note">The mix of stops that best stands in for each point: a stop counts by how near it is, and stops near each other count as one. It can't overshoot, has nothing to solve ahead, and takes a weight for each stop.</span></figcaption>
+                <figcaption><b>Balanced average</b><span class="note">The mix of stops that best stands in for each point: a stop counts by how near it is, and stops near each other count as one. It can't overshoot, and has nothing to solve ahead.</span></figcaption>
                 <p class="numbers note" hidden></p>
                 <canvas class="plot" hidden></canvas>
                 <canvas class="sheet" hidden></canvas>
@@ -608,7 +608,7 @@ input.percent { width: 64px; }
                     <canvas class="gpu"></canvas>
                     <canvas class="overlay"></canvas>
                 </div>
-                <figcaption><b>Bounded biharmonic</b><span class="note">A share of every point for each stop, never under 0 and adding up to 1, bending as little as they can. It can't overshoot, and takes a weight for each stop, but it has to be solved when a stop moves.</span></figcaption>
+                <figcaption><b>Bounded biharmonic</b><span class="note">A share of every point for each stop, never under 0 and adding up to 1, bending as little as they can. It can't overshoot, but it has to be solved when a stop moves.</span></figcaption>
                 <p class="numbers note" hidden></p>
                 <canvas class="plot" hidden></canvas>
                 <canvas class="sheet" hidden></canvas>
@@ -794,7 +794,7 @@ input.percent { width: 64px; }
                     <option value="1">A lot</option>
                     <option value="3">Nearly all</option>
                 </select>
-                <span class="note">stand-in</span>
+                <span class="note">balanced average</span>
             </div>
             <div id="standReachRow" class="row" title="The power a distance counts by when judging how well the stops stand in for a point. Higher ones let the mix balance far stops against each other, as a straight ramp does; lower ones keep to the stops nearby.">
                 <label for="standReach">Distance</label>
@@ -805,7 +805,7 @@ input.percent { width: 64px; }
                     <option value="1.5">to the power 1.5</option>
                     <option value="1.8">to the power 1.8</option>
                 </select>
-                <span class="note">stand-in</span>
+                <span class="note">balanced average</span>
             </div>
             <div class="row" title="How many texels the grid has along its longer side, at most. The grid is never finer than the box's pixels.">
                 <label for="resolution">Grid</label>
@@ -879,10 +879,9 @@ input.percent { width: 64px; }
                     <input id="stopX" class="percent" type="number" step="1" title="Horizontal position as a percentage of the box's width. It can be outside the box."> % ×
                     <input id="stopY" class="percent" type="number" step="1" title="Vertical position as a percentage of the box's height. It can be outside the box."> %
                 </div>
-                <label for="stopWeight" title="How much the stop's color counts against the others', over or under 0. In the averages and the stand-in each 1 makes it count as if it were twice as near, and in the bounded biharmonic it doubles its share before they're made to add up to 1. The other models don't use it.">Weight</label>
+                <label for="stopWeight" title="How much the stop's color counts against the others', over or under 0. Each 1 makes it count as if it were twice as near, or in the bounded biharmonic and the harmonic grid doubles its share before they're made to add up to 1.">Weight</label>
                 <div class="value">
-                    <input id="stopWeight" class="percent" type="number" step="0.25" title="How much the stop's color counts against the others', over or under 0. In the averages and the stand-in each 1 makes it count as if it were twice as near, and in the bounded biharmonic it doubles its share before they're made to add up to 1. The other models don't use it.">
-                    <span id="weightNote" class="note" hidden>no model shown uses it</span>
+                    <input id="stopWeight" class="percent" type="number" step="0.25" title="How much the stop's color counts against the others', over or under 0. Each 1 makes it count as if it were twice as near, or in the bounded biharmonic and the harmonic grid doubles its share before they're made to add up to 1.">
                 </div>
                 <label for="spread" title="How far the stop's color holds before it starts to blend. Drag the dashed circle to change it.">Spread</label>
                 <div class="value" id="spreadRow" title="How far the stop's color holds before it starts to blend. Drag the dashed circle to change it.">
@@ -920,10 +919,10 @@ input.percent { width: 64px; }
                         <option value="term">The linear part and the selected stop's term</option>
                         <option value="basis">U(r) around the selected stop</option>
                     </optgroup>
-                    <optgroup label="Averages, stand-in and bounded biharmonic">
+                    <optgroup label="Averages and bounded biharmonic">
                         <option value="territory">Each stop's territory</option>
                     </optgroup>
-                    <optgroup label="The definition">
+                    <optgroup label="Bounded spline">
                         <option value="unheld">The sheet before it's held</option>
                     </optgroup>
                 </select>
@@ -954,7 +953,7 @@ input.percent { width: 64px; }
             <div class="row">
                 <label><input type="checkbox" id="sample"> Sample the color under the pointer</label>
             </div>
-            <div id="mixRow" class="row" title="For the models that give each stop a share of a point's color: a line from the point under the pointer to each stop, as thick as its share. Orange adds the stop's color and blue takes some away, which only the spline and the series do. In the shadowed average's box, the shape around the point is what it sees: in each direction the stop that hides the rest, out to half way there. In the stand-in's, the numbers in brackets are the shares of the average its mix is drawn to.">
+            <div id="mixRow" class="row" title="For the models that give each stop a share of a point's color: a line from the point under the pointer to each stop, as thick as its share. Orange adds the stop's color and blue takes some away, which only the spline and the series do. In the shadowed average's box, the shape around the point is what it sees: in each direction the stop that hides the rest, out to half way there. In the balanced average's, the numbers in brackets are the shares of the average its mix is drawn to.">
                 <label><input type="checkbox" id="mix"> How the point under the pointer is mixed</label>
             </div>
             <div id="settleRow" class="row" title="Starts the bounded biharmonic's shares again, from every stop having the same share everywhere, and takes the solve's steps slowly enough to watch.">
@@ -5269,8 +5268,8 @@ const EXTRA = {};
 // MARK: - State
 
 // Stops hold colors at points. A stop's position is a fraction of the box, 0 to 1 across and down, and can be outside
-// it; its spread is a percentage. Its weight is the optional number CSS has after a stop's position,
-// any at all, null for none, which is 0: the averages, the stand-in and the bounded biharmonic use it.
+// it; its spread is a percentage. Its weight is the optional number CSS has after a stop's position, any at all, null
+// for none, which is 0.
 let state = null;
 
 const stop = (x, y, color, spread = 0) => ({ p: [x, y], color, spread, weight: null });
@@ -5524,7 +5523,7 @@ PRESETS.push(...[
     },
     {
         name: "An edge from pairs",
-        note: "There are no lines here, only points, but pairs of stops a short way apart, one each side of a curve, make an edge that's sharp where they are and soft between them. It's the hardest thing here for a model that carries slopes: the spline goes far past both colors, and the definition doesn't.",
+        note: "There are no lines here, only points, but pairs of stops a short way apart, one each side of a curve, make an edge that's sharp where they are and soft between them. It's the hardest thing here for a model that carries slopes: the spline goes far past both colors, and the bounded spline doesn't.",
         state: {
             width: 600, height: 400,
             stops: [
@@ -5559,7 +5558,7 @@ PRESETS.push(...[
     },
     {
         name: "Louder and quieter stops",
-        note: "Six stops alike but for their weights, which four models use: the Weighted average, the Shadowed average, the Stand-in and the Bounded biharmonic. In the first three the pink stop's 2 makes it count as if it were four times as near, and the blue one's −2 as if it were four times as far. In the Bounded biharmonic they make its share count four times as much, and a quarter as much. The other models draw them all the same.",
+        note: "Six stops alike but for their weights. In most models the pink stop's 2 makes it count as if it were four times as near, and the blue one's −2 as if it were four times as far. In the Bounded biharmonic and the Harmonic grid, which work out each stop's share, they make its share count four times as much, and a quarter as much.",
         state: {
             width: 600, height: 400,
             stops: [
@@ -5715,11 +5714,259 @@ function presetState(index) {
     };
 }
 
+// MARK: - Weights for the sheets
+
+// The models that mix the stops' colors by shares over 0 take a stop's weight as a number to multiply its share or its
+// nearness by. The sheets have no such shares, so a weight moves where they're read instead: each point takes the
+// sheet's color from a place that's shifted toward the stops with more weight and away from those with less. Near a
+// stop, each 1 of weight reads from half as far away, as if the stop were twice as near. A stop's own point stays
+// where it is, so it keeps its color, and as only places on the sheet are read, the colors go nowhere new.
+//
+// One long shift can carry two points past each other, which shows a part of the gradient twice. So it's taken in
+// steps of at most SHIFT_STEP of weight, each too short to. With q the stops' shares of the plain average with the
+// power 2, a step is
+//
+//   x′ = (x + Σ qᵢ (mᵢ − 1) pᵢ) / Σ qᵢ mᵢ,    mᵢ = 2^(wᵢ / steps)
+//
+// A shift toward an edge of the box slows over the last SHIFT_RIM of the way, so nothing outside the box is read.
+// Weights count from the middle one of them, so that stops with the same weight are as they'd be with none.
+// This has to match shifted() in shiftShader().
+const SHIFT_STEP = 0.5, SHIFT_MOST = 10, SHIFT_RIM = 0.15;
+const SHIFTED_MODELS = ["spline", "definition", "series", "biharmonic"];
+
+// The shift for a model with the weights as they are, in units of the box's shorter side, or null if there's none.
+// The views that show a part of a sheet show it as it is.
+function weightShift(model) {
+    if (!SHIFTED_MODELS.includes(model) || PART_VIEWS.includes(state.view) || state.view === "mirror" || state.stops.length < 2)
+        return null;
+    const weights = state.stops.map(stop => clamp(stop.weight ?? 0, -SHIFT_MOST, SHIFT_MOST)), order = weights.slice().sort((a, b) => a - b);
+    const middle = (order[(order.length - 1) >> 1] + order[order.length >> 1]) / 2, most = Math.max(...weights.map(weight => Math.abs(weight - middle)));
+    if (!most)
+        return null;
+    const box = boxScale(), steps = Math.ceil(most / SHIFT_STEP);
+    return {
+        box, steps, stops: state.stops.map((stop, i) => {
+            const [x, y] = model === "series" ? seriesPoint(stop) : stop.p;
+            return [x * box[0], y * box[1], 2 ** ((weights[i] - middle) / steps)];
+        }),
+    };
+}
+
+// One step's move, for a point in the shift's units.
+function shiftStep({ box, stops }, at) {
+    const toward = [0, 0];
+    let total = 0;
+    stops.forEach(([x, y, pull]) => {
+        const share = 1 / ((x - at[0]) ** 2 + (y - at[1]) ** 2 + 1e-12);
+        toward[0] += share * (pull - 1) * (x - at[0]);
+        toward[1] += share * (pull - 1) * (y - at[1]);
+        total += share * pull;
+    });
+    return toward.map((v, axis) => v / total * clamp((v > 0 ? box[axis] - at[axis] : at[axis]) / SHIFT_RIM, 0, 1));
+}
+
+// Where a point's color is read, both 0 to 1 across and down the box.
+function shifted(shift, p) {
+    if (!shift)
+        return p;
+    let at = p.map((v, axis) => v * shift.box[axis]);
+    for (let step = 0; step < shift.steps; ++step)
+        at = shiftStep(shift, at).map((v, axis) => at[axis] + v);
+    return at.map((v, axis) => v / shift.box[axis]);
+}
+
+// The point whose color is read at a place: the steps undone, last first, each by going back until it leads there.
+function unshifted(shift, p) {
+    if (!shift)
+        return p;
+    let at = p.map((v, axis) => v * shift.box[axis]);
+    for (let step = 0; step < shift.steps; ++step) {
+        const to = at;
+        for (let round = 0, moved = 1; round < 30 && moved > 1e-5; ++round) {
+            const next = shiftStep(shift, at).map((v, axis) => to[axis] - v);
+            moved = Math.hypot(next[0] - at[0], next[1] - at[1]);
+            at = next;
+        }
+    }
+    return at.map((v, axis) => v / shift.box[axis]);
+}
+
+// The shift as its shader takes it, with the part of what's drawn that the box takes up.
+function packedShift(shift, window = [0, 0, 1, 1]) {
+    const { box, steps, stops } = shift ?? { box: [1, 1], steps: 0, stops: [] };
+    return Float32Array.from([...window, ...box, steps, stops.length, ...stops.flatMap(stop => [...stop, 0]), 0, 0, 0, 0]);
+}
+
+const shiftShader = binding => `
+struct Shift {
+    window: vec4f,
+    box: vec2f,
+    steps: f32,
+    count: f32,
+    stops: array<vec4f>,
+}
+@group(0) @binding(${binding}) var<storage, read> shift: Shift;
+
+fn shifted(point: vec2f) -> vec2f {
+    var at = point;
+    for (var step = 0u; step < u32(shift.steps); step++) {
+        var toward = vec2f(0.0);
+        var total = 0.0;
+        for (var i = 0u; i < u32(shift.count); i++) {
+            let offset = shift.stops[i].xy - at;
+            let share = 1.0 / (dot(offset, offset) + 1e-12);
+            toward += share * (shift.stops[i].z - 1.0) * offset;
+            total += share * shift.stops[i].z;
+        }
+        toward /= total;
+        at += toward * saturate(select(at, shift.box - at, toward > vec2f(0.0)) / ${SHIFT_RIM});
+    }
+    return at;
+}
+`;
+
+// Reads a grid's texels again from where the shift has them, between its texels by Catmull and Rom's cubic.
+const SHIFT_GRID_SHADER = `
+${shiftShader(0)}
+@group(0) @binding(1) var shiftIn: texture_2d<f32>;
+@group(0) @binding(2) var shiftOut: texture_storage_2d<rgba32float, write>;
+
+fn cubic(t: f32) -> vec4f {
+    return 0.5 * vec4f(t * (t * (2.0 - t) - 1.0), t * t * (3.0 * t - 5.0) + 2.0, t * (t * (4.0 - 3.0 * t) + 1.0), t * t * (t - 1.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn shiftGrid(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(shiftOut);
+    if (id.x >= size.x || id.y >= size.y) {
+        return;
+    }
+    let point = ((vec2f(id.xy) + 0.5) / vec2f(size) - shift.window.xy) / shift.window.zw * shift.box;
+    let at = (shifted(point) / shift.box * shift.window.zw + shift.window.xy) * vec2f(size) - 0.5;
+    let corner = vec2i(floor(at));
+    let across = cubic(at.x - floor(at.x));
+    let down = cubic(at.y - floor(at.y));
+    var color = vec4f(0.0);
+    for (var y = 0; y < 4; y++) {
+        for (var x = 0; x < 4; x++) {
+            color += across[x] * down[y] * textureLoad(shiftIn, clamp(corner + vec2i(x - 1, y - 1), vec2i(0), vec2i(size) - 1), 0);
+        }
+    }
+    textureStore(shiftOut, vec2<i32>(id.xy), color);
+}
+`;
+
+// Shifts every level of a renderer's solution, if its gradient has weights.
+function encodeShift(renderer, encoder) {
+    const { device, gradient, levels } = renderer;
+    if (!gradient.shift || gradient.isEmpty)
+        return;
+    renderer.shiftPipeline ??= device.createComputePipeline({ layout: "auto", compute: { module: device.createShaderModule({ code: SHIFT_GRID_SHADER }), entryPoint: "shiftGrid" } });
+    renderer.shiftBuffer = renderer.storageBuffer(renderer.shiftBuffer, packedShift(gradient.shift, gradient.window));
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(renderer.shiftPipeline);
+    for (const { values, width, height } of levels) {
+        pass.setBindGroup(0, renderer.bindGroup(renderer.shiftPipeline, [
+            { binding: 0, resource: { buffer: renderer.shiftBuffer } },
+            { binding: 1, resource: renderer.view(values.texture) },
+            { binding: 2, resource: renderer.view(values.next) },
+        ]));
+        pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+        values.flip();
+    }
+    pass.end();
+}
+
+class BiharmonicRenderer extends WebGPUFreeformGradientRenderer {
+    encodeSolve(encoder) {
+        super.encodeSolve(encoder);
+        encodeShift(this, encoder);
+    }
+}
+MODEL_RENDERERS.biharmonic = BiharmonicRenderer;
+
+// The harmonic model does have shares over 0: a membrane goes nowhere past what holds it, so one held to 1 at a stop and
+// 0 at the others is that stop's share. Its weights multiply those, as the bounded biharmonic's do, without finding
+// them one at a time: the membrane is solved for each stop's color times its number, and for the numbers alone, and one
+// over the other is the mix. A color's alpha is its number already where every stop is opaque.
+//
+// The solve for the gradient without weights is still taken, for what the stops hold and for the view of it relaxing.
+const HARMONIC_MOST = 8;
+const HARMONIC_WEIGHTS_SHADER = `
+@group(0) @binding(0) var colors: texture_2d<f32>;
+@group(0) @binding(1) var pulls: texture_2d<f32>;
+@group(0) @binding(2) var mixOut: texture_storage_2d<rgba32float, write>;
+@compute @workgroup_size(8, 8)
+fn mixWeights(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(mixOut);
+    if (id.x >= size.x || id.y >= size.y) {
+        return;
+    }
+    textureStore(mixOut, vec2<i32>(id.xy), textureLoad(colors, id.xy, 0) / max(textureLoad(pulls, id.xy, 0).a, 1e-20));
+}
+`;
+class HarmonicRenderer extends WebGPUFreeformGradientRenderer {
+    constructor(device, options) {
+        super(device, options);
+        this.shaderOptions = options;
+        // Those that solve for the colors and for the numbers, made when there are first weights.
+        this.weighted = [];
+    }
+
+    prepare(width, height) {
+        this.boxSize = [width, height];
+        return super.prepare(width, height);
+    }
+
+    encodeSolve(encoder) {
+        super.encodeSolve(encoder);
+        const { device, gradient, levels } = this;
+        if (!gradient.pulls || gradient.isEmpty)
+            return;
+        const times = color => {
+            const points = gradient.points.slice(), average = [0, 0, 0, 0];
+            gradient.pulls.forEach((pull, i) => {
+                for (let k = 0; k < 4; ++k) {
+                    points[8 * i + k] = pull * (color ? points[8 * i + k] : 1);
+                    average[k] += points[8 * i + k] / gradient.pulls.length;
+                }
+            });
+            return { ...gradient, points, average };
+        };
+        const solved = (gradient.isOpaque ? [true] : [true, false]).map((color, i) => {
+            const renderer = this.weighted[i] ??= new WebGPUFreeformGradientRenderer(device, this.shaderOptions);
+            renderer.setGradient(times(color));
+            renderer.prepare(...this.boxSize);
+            renderer.encodeSolve(encoder);
+            return renderer;
+        });
+        this.weightsPipeline ??= device.createComputePipeline({ layout: "auto", compute: { module: device.createShaderModule({ code: HARMONIC_WEIGHTS_SHADER }), entryPoint: "mixWeights" } });
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(this.weightsPipeline);
+        levels.forEach(({ values, width, height }, index) => {
+            const [colors, pulls = colors] = solved.map(renderer => renderer.levels[index].values.texture);
+            pass.setBindGroup(0, this.bindGroup(this.weightsPipeline, [
+                { binding: 0, resource: this.view(colors) },
+                { binding: 1, resource: this.view(pulls) },
+                { binding: 2, resource: this.view(values.texture) },
+            ]));
+            pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+        });
+        pass.end();
+    }
+
+    destroy() {
+        this.weighted.forEach(renderer => renderer.destroy());
+        super.destroy();
+    }
+}
+MODEL_RENDERERS.harmonic = HarmonicRenderer;
+
 // MARK: - Thin plate spline
 
-// The definition, from docs/freeform.md, is the spline with its settings chosen: a tension of 1 in the box's shorter
-// side, stops that are points, and colors within the hull of the stops'. It has a box of its own, which the spline's
-// settings don't change.
+// The bounded spline, docs/freeform.md's definition and `definition` in links and here, is the spline with its
+// settings chosen: a tension of 1 in the box's shorter side, stops that are points, and colors within the hull of the
+// stops'. It has a box of its own, which the spline's settings don't change.
 const DEFINITION_TENSION = 1;
 const isSpline = model => model === "spline" || model === "definition";
 
@@ -6680,6 +6927,7 @@ struct Center {
 @group(0) @binding(1) var<storage, read> centers: array<Center>;
 @group(0) @binding(2) var splineOut: texture_storage_2d<rgba32float, write>;
 ${limitShader(3)}
+${shiftShader(4)}
 ${SPLINE_BASIS_SHADER}
 @compute @workgroup_size(8, 8)
 fn splineEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -6688,7 +6936,7 @@ fn splineEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let uv = (vec2f(id.xy) + 0.5) / vec2f(size);
-    let p = ((uv - spline.window.xy) / spline.window.zw * spline.boxScale - spline.origin) / spline.scale;
+    let p = (shifted((uv - spline.window.xy) / spline.window.zw * spline.boxScale) - spline.origin) / spline.scale;
     var color = spline.polynomial[0] + spline.polynomial[1] * p.x + spline.polynomial[2] * p.y;
     for (var i = 0u; i < spline.count; i++) {
         let offset = p - centers[i].position;
@@ -6718,10 +6966,11 @@ struct SplinePixelCenter {
 @group(0) @binding(30) var<uniform> splinePixel: SplinePixel;
 @group(0) @binding(31) var<storage, read> splinePixelCenters: array<SplinePixelCenter>;
 ${limitShader(32)}
+${shiftShader(33)}
 ${SPLINE_BASIS_SHADER}
 @fragment
 fn splinePixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
-    let p = (input.uv * splinePixel.boxScale - splinePixel.origin) / splinePixel.scale;
+    let p = (shifted(input.uv * splinePixel.boxScale) - splinePixel.origin) / splinePixel.scale;
     var value = splinePixel.polynomial[0] + splinePixel.polynomial[1] * p.x + splinePixel.polynomial[2] * p.y;
     for (var i = 0u; i < splinePixel.count; i++) {
         let offset = p - splinePixelCenters[i].position;
@@ -6783,6 +7032,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
             { binding: 30, resource: { buffer: this.pixelUniforms } },
             { binding: 31, resource: { buffer: this.centerBuffer } },
             { binding: 32, resource: { buffer: this.limitUniforms } },
+            { binding: 33, resource: { buffer: this.shiftBuffer } },
         ]));
         pass.draw(3);
         pass.end();
@@ -6811,6 +7061,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
             const packed = new Float32Array(Math.max(1, centers.length) * 8);
             centers.forEach(([x, y, ...weight], i) => packed.set([x, y, gradient.spline.tensions?.[i] ?? 0, 0, ...weight], i * 8));
             this.centerBuffer = this.storageBuffer(this.centerBuffer, packed);
+            this.shiftBuffer = this.storageBuffer(this.shiftBuffer, packedShift(gradient.shift));
             for (let index = 0; index < levels.length; index++) {
                 const level = levels[index];
                 // What the stops hold, for the visualizations: the texel each is in.
@@ -6822,6 +7073,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
                     { binding: 1, resource: { buffer: this.centerBuffer } },
                     { binding: 2, resource: this.view(level.values.textures[0]) },
                     { binding: 3, resource: { buffer: this.limitUniforms } },
+                    { binding: 4, resource: { buffer: this.shiftBuffer } },
                 ]));
                 this.pass.dispatchWorkgroups(Math.ceil(level.width / 8), Math.ceil(level.height / 8));
             }
@@ -7622,6 +7874,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         this.pass = null;
         device.queue.writeBuffer(this.uniforms, 0, this.slotData, 0, uniformSlotBytes * Math.max(this.slots.size, 1));
         this.makeEdges();
+        encodeShift(this, encoder);
     }
 }
 MODEL_RENDERERS.series = SeriesRenderer;
@@ -7935,11 +8188,12 @@ function averageCenters(colors, model = "average") {
 // even around the circle, half of them the others' opposites, and 32 are within 0.002 of any more.
 const SHADOW_SHARPNESS = 8, SHADOW_FALLOFF = 1.5, SHADOW_DIRECTIONS = 32;
 
-// The stand-in's own numbers: see standInShares().
+// The balanced average's own numbers: see standInShares(). It's `standin` in links and here, after how it chooses a
+// mix: the one that best stands in for a stop at the point.
 const STAND_IN_REACH = 1.2, STAND_IN_BLEND = 0.2, STAND_IN_POWER = 4, STAND_IN_ROUNDS = 16;
 
-// The settings of the shadowed average and the stand-in: what each can be, and what it is to begin with, which is what
-// was found nearest the definition.
+// The settings of the shadowed and the balanced average: what each can be, and what it is to begin with, which is what
+// was found nearest the bounded spline.
 const MIX_OPTIONS = {
     shadowSharpness: { values: [2, 4, 8, 16], value: SHADOW_SHARPNESS, model: "shadowed" },
     shadowFalloff: { values: [1, 1.5, 2, 3], value: SHADOW_FALLOFF, model: "shadowed" },
@@ -7988,7 +8242,7 @@ function averageColor({ model, boxScale: [sx, sy], power, options, centers, pull
     return total ? color.map(v => v / total) : color;
 }
 
-// MARK: - Stand-in
+// MARK: - Balanced average
 
 // The mix of the stops that best stands in for the point: of all shares s of 0 or more that add up to 1, those with the
 // least
@@ -8361,8 +8615,8 @@ class AverageRenderer extends WebGPUFreeformGradientRenderer {
         this.shaderOptions = options;
     }
 
-    // The pipelines for the gradient's average and its settings, which are written into its shader. The stand-in's has
-    // room for a number of stops, a power of 2, and so has any that shows territories.
+    // The pipelines for the gradient's average and its settings, which are written into its shader. The balanced one's
+    // has room for a number of stops, a power of 2, and so has any that shows territories.
     pipelinesFor({ model, options, centers, territory }) {
         const standIn = model === "standin";
         const kind = { standIn, territory, most: standIn || territory ? Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(1, centers.length)))) : 0, ...options };
@@ -8563,7 +8817,8 @@ const PART_VIEWS = ["plane", "term", "partial", "seriesTerm"];
 // Whether the series' box shows something of its own in place of the gradient: its table, or the box among its
 // mirror images. Stops aren't edited there.
 const isAverage = model => model === "average" || model === "shadowed" || model === "standin";
-const takesWeights = model => isAverage(model) || model === "bounded";
+// The models that mix the stops' colors by shares over 0 at every point.
+const mixesByShares = model => isAverage(model) || model === "bounded";
 const seriesShows = view => view.model === "series" && (state.view === "table" || state.view === "mirror") ? state.view : null;
 
 // The gradient as MeshShader2's renderer takes it: each stop a point, held out to its spread. The thin plate
@@ -8571,17 +8826,24 @@ const seriesShows = view => view.model === "series" && (state.view === "table" |
 function gradientData(model, influence = false) {
     // For the influence, the selected stop is 1 and the others 0, in srgb-linear.
     const colors = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : stopColors();
-    const formula = isSpline(model) || model === "series" || takesWeights(model);
+    const formula = isSpline(model) || model === "series" || mixesByShares(model);
     const points = [];
     state.stops.forEach((stop, i) => points.push(...colors[i], ...(model === "series" || model === "bounded" ? seriesPoint(stop) : stop.p), formula ? 0 : spreadRadius(stop), 0));
     const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
-    const perPixel = !influence && state.splineDrawing === "pixel";
+    // Weights: for the sheets a shift, and for the harmonic grid what each stop's share is multiplied by. The views of
+    // one stop's part in a sheet, but for its influence, show it as it is.
+    const shift = !influence || state.view === "influence" ? weightShift(model) : null;
+    const weighs = model === "harmonic" && state.stops.some(stop => stop.weight);
+    // The series is a sum taken along rows and columns, which a shift bends, so with weights it's drawn from the grid.
+    const perPixel = !influence && state.splineDrawing === "pixel" && !(shift && model === "series");
     // The whole gradient is kept to the stops' colors, if it's kept at all: not a part of it, nor one number.
     const limit = !influence && (state.limit === "clamp" || state.limit === "ease") && colors.length && !PART_VIEWS.includes(state.view) ? stopLimits(colors) : null;
     return {
         space: influence ? spaceIndex("srgb-linear") : spaceIndex(state.space), resolution: solveResolution(), model,
         isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
         isOpaque: colors.every(c => c[3] >= 1),
+        ...(shift ? { shift } : {}),
+        ...(weighs ? { pulls: state.stops.map(stop => 2 ** clamp(stop.weight ?? 0, -HARMONIC_MOST, HARMONIC_MOST)) } : {}),
         ...(isSpline(model) ? { spline: rendererSpline(colors, influence, model), perPixel, limit: model === "spline" ? limit : null } : {}),
         ...(isAverage(model) ? { average: { ...averageCenters(colors, model), territory: !influence && state.view === "territory" }, perPixel: perPixel && (model !== "standin" || state.stops.length <= STAND_IN_MOST_AT_PIXELS) } : {}),
         ...(model === "bounded" && points.length ? {
@@ -9862,21 +10124,21 @@ for (const view of views) {
 
 const MODEL_ABOUT = {
     spline: {
-        note: "A stiff sheet laid over thin pegs on an endless plane. It passes exactly through every stop, bends as little as it can between them, and beyond them keeps going in a straight line. It's a formula of the stops, worked out here at every pixel, as WebKit draws it, or at each texel of the grid the other models solve on. Tension, in Settings, makes it the spline in tension (∆²u − τ²∆u = 0, in the whole plane): U becomes K0(τr) + ln(τr/2) + γ, the linear part a constant, and far from the stops the sheet is a skin with no slope to carry on, so it goes far less past the stops' colors and is the same in any box.",
+        note: "A stiff sheet laid over thin pegs on an endless plane. It passes exactly through every stop, bends as little as it can between them, and beyond them keeps going in a straight line. It's a formula of the stops, worked out here at every pixel, as WebKit draws it, or at each texel of the grid the other models solve on. Tension, in Settings, makes it the spline in tension (∆²u − τ²∆u = 0, in the whole plane): U becomes K0(τr) + ln(τr/2) + γ, the linear part a constant, and far from the stops the sheet is a skin with no slope to carry on, so it goes far less past the stops' colors and is the same in any box. A stop's weight moves where the sheet is read: each point takes its color from nearer the heavy stops, twice as near for each 1. WebKit reads a weight but doesn't draw with it yet.",
         pros: ["Exact, so every engine can match", "The smoothest possible blend", "Nothing to tune: no grid, no stop size, no edges", "Cheap to draw, and what freeform-gradient() draws in WebKit", "Stops can go anywhere, even outside the box"],
         cons: ["Overshoots, often far", "Runs away in straight lines past the stops", "Every stop affects the whole box", "Needs special cases for one stop, stops on a line, and stops in the same place", "Cost grows with the number of stops", "No room for a spread, or for lines"],
         source: "Made here, from the thin plate spline, the spline in tension and the hull of the stops' colors. docs/freeform.md in this editor's repository argues for each choice.",
         spec: "A spec would define the formula, how positions are normalized, and what happens when stops share a position or sit on a line. Nothing depends on resolution, so engines can match each other apart from rounding.",
     },
     series: {
-        note: "The same stiff sheet as the thin plate spline (∆²u = 0), in a box whose edges are mirrors, so the sheet meets each edge flat. Such a sheet is a sum of the cosines that fit the box, and a stop's pull on it has a known amount of each, so the answer can be written down: a small solve for the stops' weights, as the spline has, then a table of cosines, added up here at every pixel. The whole series has no end, but its cosines shrink so fast that a small table is enough. Tension, in Settings, makes the sheet a stretched skin as well (∆²u − τ²∆u = 0): near a stop it's still the stiff sheet, and further than 1/τ away it's the harmonic model's skin, so it goes less far past the stops' colors and each stop shows more as a spot.",
+        note: "The same stiff sheet as the thin plate spline (∆²u = 0), in a box whose edges are mirrors, so the sheet meets each edge flat. Such a sheet is a sum of the cosines that fit the box, and a stop's pull on it has a known amount of each, so the answer can be written down: a small solve for the stops' weights, as the spline has, then a table of cosines, added up here at every pixel. The whole series has no end, but its cosines shrink so fast that a small table is enough. Tension, in Settings, makes the sheet a stretched skin as well (∆²u − τ²∆u = 0): near a stop it's still the stiff sheet, and further than 1/τ away it's the harmonic model's skin, so it goes less far past the stops' colors and each stop shows more as a spot. Weights move where the sheet is read, as in the thin plate spline, and with them it's drawn from the grid.",
         pros: ["A formula, so every engine can match, to a stated tolerance", "As smooth as the spline", "Ends at the box's edges, so it stays bounded and overshoots less", "No special cases: one stop, stops on a line and stops outside the box all work", "Drawing cost doesn't grow with the number of stops"],
         cons: ["Still overshoots between and past the stops", "Depends on the box: the same stops in a box of another shape give other colors", "The table is cut off somewhere, which shows most at the stops", "Every stop affects the whole box", "As written here, no lines, no edges but mirrors, and a spread only as a ring of points"],
         source: "The textbook series for a rectangular plate: Navier's double trigonometric series (1820), with cosines for edges that stay flat in place of his sines for edges that are pinned, and one of its two sums in closed form, as in Lévy's single series (1899). It's the model Finch, Snyder and Hoppe solve on a grid, in a box with mirrored edges.",
         spec: "A spec would define the formula, that the box's edges are mirrors, what a stop outside the box does (here it's mirrored in, or the series' box grows to take it in), and how near a drawing has to come to the whole series. Nothing depends on a grid.",
     },
     biharmonic: {
-        note: "The same stiff sheet as the thin plate spline (∆²u = 0), cut to the box and solved on a grid, coarse to fine. Each stop holds its color across a disc out to its spread, or with One texel and no spread, at its point alone. With that and Mirrored edges it's the grid's own answer to what the biharmonic series writes down, and settles on it as the grid gets finer. With Natural edges it's as close as it comes to the spline: a sheet held only at the stops, but one that ends at the box where the spline's runs on.",
+        note: "The same stiff sheet as the thin plate spline (∆²u = 0), cut to the box and solved on a grid, coarse to fine. Each stop holds its color across a disc out to its spread, or with One texel and no spread, at its point alone. With that and Mirrored edges it's the grid's own answer to what the biharmonic series writes down, and settles on it as the grid gets finer. With Natural edges it's as close as it comes to the spline: a sheet held only at the stops, but one that ends at the box where the spline's runs on. Weights move where the sheet is read, as in the thin plate spline.",
         pros: ["As smooth as the spline", "Ends at the box's edges, so it overshoots less", "Single points are enough to hold it", "A stop can have a spread, and there's room for lines and curves", "Drawing cost doesn't grow with the number of stops"],
         cons: ["Still overshoots between and past the stops, most of all near the box's edges", "Needs a solver, so engines would only match approximately", "What happens at the box's edges changes the result", "Solves again whenever a stop moves or the box changes size"],
         source: "Finch, Snyder and Hoppe, <a href=\"https://hhoppe.com/proj/freeform/\" target=\"_blank\" rel=\"noopener\">“Freeform Vector Graphics with Controlled Thin-Plate Splines”</a> (2011, <a href=\"https://doi.org/10.1145/2070781.2024200\" target=\"_blank\" rel=\"noopener\">DOI</a>). They minimize the thin plate's energy on a pixel grid, holding each stop at a single point and leaving the grid's edges free.",
@@ -9897,28 +10159,28 @@ const MODEL_ABOUT = {
         spec: "A spec would give the formula, its two numbers, and whether the directions are a count or an integral. Nothing depends on a grid or a solver.",
     },
     definition: {
-        note: "What we'd propose a freeform gradient be: of all the sheets through the stops whose every color is a mix of the stops', the one that bends and stretches least. It's the thin plate spline with a tension of 1 in the box's shorter side, solved within the hull of the stops' colors. Where the plain sheet would leave the hull, points are added that push it back in, the dark dots. It's then a formula, summed at every pixel. The settings, but how it's drawn, are for the other models and don't change it. The sheet before it's held, under Visualize, shows what the dots are holding in.",
+        note: "What we'd propose a freeform gradient be: of all the sheets through the stops whose every color is a mix of the stops', the one that bends and stretches least. It's the thin plate spline with a tension of 1 in the box's shorter side, solved within the hull of the stops' colors. Where the plain sheet would leave the hull, points are added that push it back in, the dark dots. It's then a formula, summed at every pixel. The settings, but how it's drawn, are for the other models and don't change it. The sheet before it's held, under Visualize, shows what the dots are holding in. Weights move where the sheet is read, as in the thin plate spline, always to a place in the box, so its colors stay mixes of the stops'.",
         pros: ["Never overshoots: every color is a mix of the stops'", "Smooth at the stops, with no peaks", "A stop added in the color already there changes next to nothing", "Doesn't depend on the box's edges, and stops can go outside it", "Said in one sentence, whatever solves it"],
-        cons: ["The most to solve: rounds of finding where the sheet has to be held", "Fifty to two hundred terms to sum at a pixel, where the thin plate spline has one for each stop", "Held at places on a grid, so it's within the hull to a tolerance", "No weights yet"],
+        cons: ["The most to solve: rounds of finding where the sheet has to be held", "Fifty to two hundred terms to sum at a pixel, where the thin plate spline has one for each stop", "Held at places on a grid, so it's within the hull to a tolerance", "Weights aren't part of the sentence, but a step after it"],
         source: "Duchon's thin plate splines (1977) and Franke's splines in tension (1985), with the bounds added as in shape-constrained smoothing.",
         spec: "A spec would give the sentence, the tension, and how close to it an engine has to come. How it's solved would be up to the engine.",
     },
     standin: {
         note: "Each point's color is the mix of the stops that best stands in for something at that point. A stop is a poor stand-in if it's far away, and two that are near each other mostly say the same thing, so a stop behind another adds little and two together count as about one. The mix is then drawn part of the way to a weighted average's, which rounds it off. It's a small problem at each pixel, with one answer, that no other pixel has a part in. A stop's weight pulls the mix toward it: a heavy stop spreads until it meets the others, and they keep their places. Settings has how much of the average it takes and how distance counts. With more than 16 stops it's drawn from the grid.",
-        pros: ["Never overshoots: every color is a mix of the stops'", "Nothing to solve ahead of drawing, and each pixel is on its own", "Nearest the definition of the averages here", "Any weight works, over or under 0, and gently", "Doesn't depend on the box, or on how big the stops are drawn"],
-        cons: ["Level at every stop, so a stop put on a slope makes a small flat there", "A stop added in the color already there changes the gradient around it", "The slowest at a pixel: a few rounds of a small solve, more with more stops", "Three numbers were chosen by measuring how near it comes to the definition"],
+        pros: ["Never overshoots: every color is a mix of the stops'", "Nothing to solve ahead of drawing, and each pixel is on its own", "Of the averages here, the nearest to the bounded spline", "Any weight works, over or under 0, and gently", "Doesn't depend on the box, or on how big the stops are drawn"],
+        cons: ["Level at every stop, so a stop put on a slope makes a small flat there", "A stop added in the color already there changes the gradient around it", "The slowest at a pixel: a few rounds of a small solve, more with more stops", "Three numbers were chosen by measuring how near it comes to the bounded spline"],
         source: "Made here, from three known parts: kriging with weights kept from going under 0, maximum-entropy approximants, and the energy distance between a point and a set of samples.",
         spec: "A spec would give what's made least, its three numbers, and how close an engine has to come. Nothing depends on a grid, and engines could solve it as they like.",
     },
     bounded: {
         note: "Each stop has a share of every point: all of its own, none of the other stops', never less than none, and all of them adding up to 1. Of all the shares like that, these bend the least together, as stiff sheets do. The color is the stops' colors mixed by the shares. The shares don't depend on the colors, so changing a color or a weight is only another mix. Moving a stop solves them again, from where they were, a few milliseconds at a time: the gradient settles as you watch. A stop's weight multiplies its share, twice as much for each 1. It takes the series' settings, its tension and discs too, but at most 32 cosines each way. Solve again, slowly, under Visualize, shows it settling.",
-        pros: ["Never overshoots: every color is a mix of the stops'", "The smoothest of those here that take weights", "Colors and weights change without a solve", "Drawing is a sum of small tables"],
-        cons: ["A solve over the whole box, with a sheet for each stop, whenever a stop moves", "Level at every stop, so a stop put on a slope makes a small flat there", "Weights past about 4 make hard edges", "Depends on the box, whose edges are mirrors", "Two stops much nearer than a table's finest wave aren't both met"],
+        pros: ["Never overshoots: every color is a mix of the stops'", "The smoothest of those here with a share for each stop", "Colors and weights change without a solve", "Drawing is a sum of small tables"],
+        cons: ["A solve over the whole box, with a sheet for each stop, whenever a stop moves", "Level at every stop, so a stop put on a slope makes a small flat there", "Weights past about 4 make hard edges", "Depends on the box, whose edges are mirrors"],
         source: "Jacobson, Baran, Popović and Sorkine, “Bounded Biharmonic Weights for Real-Time Deformation” (2011), whose weights move the parts of a drawing with its handles. Here they mix colors.",
         spec: "A spec would give what the shares have to be, the box's edges, and how close an engine has to come. How they're solved would be up to the engine.",
     },
     harmonic: {
-        note: "A stretched membrane (∆u = 0) held at the stops. It forms a tent at each one, and never goes past the stops' colors. It's solved on a grid, coarse to fine.",
+        note: "A stretched membrane (∆u = 0) held at the stops. It forms a tent at each one, and never goes past the stops' colors. It's solved on a grid, coarse to fine. A stop's weight multiplies its share of each point, twice as much for each 1, up to 8 either way. That's a second solve, or a third if a stop isn't opaque.",
         pros: ["Never overshoots", "Each stop's influence stays between 0 and 1", "Simple, with fast solvers that suit the GPU"],
         cons: ["Peaks at every stop", "A stop needs a size: without one, its color shrinks to a dot as the grid gets finer", "Can look flat between stops"],
         source: "Orzan et al., <a href=\"https://inria.hal.science/inria-00274768\" target=\"_blank\" rel=\"noopener\">“Diffusion Curves: A Vector Representation for Smooth-Shaded Images”</a> (2008, <a href=\"https://doi.org/10.1145/1399504.1360691\" target=\"_blank\" rel=\"noopener\">DOI</a>), which spreads colors out from curves the same way.",
@@ -9929,13 +10191,13 @@ const MODEL_ABOUT = {
 // MARK: - View notes
 
 const VIEW_NOTES = {
-    territory: "For the models that mix the stops' colors by shares over 0: each point in the color of the stop with the largest share, fainter the smaller that is, with a dark line where two are nearly even. With no weights the lines are close to half way between stops. Change a stop's weight to see how each model takes it: in the averages a heavy stop runs over the others and leaves them as islands, in the stand-in it spreads until it meets them, and in the bounded biharmonic it grows out to where the others' shares begin. The other boxes show their gradients.",
-    unheld: "The definition's sheet before anything holds it within the stops' colors: the thin plate spline with a tension of 1. The dark dots are where points are then added, each pushing straight back in, and they gather where this goes past the stops. Compare it with The gradient. The other boxes show their gradients.",
+    territory: "For the models that mix the stops' colors by shares over 0: each point in the color of the stop with the largest share, fainter the smaller that is, with a dark line where two are nearly even. With no weights the lines are close to half way between stops. Change a stop's weight to see how each model takes it: in the weighted and shadowed averages a heavy stop runs over the others and leaves them as islands, in the balanced average it spreads until it meets them, and in the bounded biharmonic it grows out to where the others' shares begin. The other boxes show their gradients.",
+    unheld: "The bounded spline's sheet before anything holds it within the stops' colors: the thin plate spline with a tension of 1. The dark dots are where points are then added, each pushing straight back in, and they gather where this goes past the stops. Compare it with The gradient. The other boxes show their gradients.",
     gradient: "The gradient each model draws from the same stops.",
     holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The thin plate spline, the biharmonic series and the weighted average have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box, and with Stops hold set to A disc, the points of its ring as well, which its box shows as dots. With each stop's tension its own, a disc is 5% of the way to the stop's nearest stop, and with its spread up to 40%. Set Grid to 128 to see the texels.",
     gamut: "Hatching marks where the colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The thin plate spline keeps its slope past the stops, across the whole plane, so it goes furthest. The biharmonic model does the same but ends at the box. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to, and the weighted average is an average of the stops' colors themselves. In oklab, a mix of two colors inside sRGB can also fall outside it, in any model.",
-    isolines: "Lines of equal lightness, every 0.025 of Oklab L. The thin plate spline's and the biharmonic model's bend smoothly through and around the stops, since their slopes are continuous; the spline's run on past the box as they are, and the biharmonic model's turn to meet a mirrored edge squarely. The harmonic model's ring each stop tightly and kink around it. The averages', the stand-in's and the bounded biharmonic's ring each stop too, since they're level there, and nowhere go past the lightest or darkest stop.",
-    influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's, the averages', the stand-in's and the bounded biharmonic's stay between 0 and 1. The definition's is its sheet's before it's held, since how it's held depends on the colors. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. The thin plate spline's grows without limit away from the stops.",
+    isolines: "Lines of equal lightness, every 0.025 of Oklab L. The thin plate spline's and the biharmonic model's bend smoothly through and around the stops, since their slopes are continuous; the spline's run on past the box as they are, and the biharmonic model's turn to meet a mirrored edge squarely. The harmonic model's ring each stop tightly and kink around it. The averages' and the bounded biharmonic's ring each stop too, since they're level there, and nowhere go past the lightest or darkest stop.",
+    influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's, the averages' and the bounded biharmonic's stay between 0 and 1. The bounded spline's is its sheet's before it's held, since how it's held depends on the colors. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. The thin plate spline's grows without limit away from the stops.",
     difference: "White where two models agree, purple where they differ, darkest at a difference of 0.15 in Oklab (ΔE OK) or more. Each box shows its difference from the first other box shown. To see how near the grid comes to the series, show only the biharmonic series and the biharmonic grid, with Edges set to Mirrored and Stops hold to One texel: Numbers says how far apart they are at most.",
     level: "The grid models solve on a pyramid of grids, each half the size of the one above it. The coarsest is solved outright, and each finer level starts from the one below, scaled up, so it only has to fix the detail. This shows one level's texels as they are, unfiltered, with the texels the stops hold marked. Level 0 is the finest, the one that's drawn. The thin plate spline, the biharmonic series and the weighted average have nothing to solve, so each of their levels is the formula at that level's texels.",
     plane: "The thin plate spline is f(p) = a + b·x + c·y + Σ wᵢ·U(|p − pᵢ|) for each component. The weights wᵢ and a, b and c are solved together, so f has each stop's color at the stop. This shows only the linear part, a + b·x + c·y: the tilt the stops' terms are added to, which on its own reaches few of the stops' colors. The other boxes show their gradients.",
@@ -10265,8 +10527,8 @@ function drawMix(view, ctx, toPixels) {
     strokeTwice(ctx, () => ctx.rect(at[0] - 5, at[1] - 5, 10, 10));
 }
 
-// Each stop's share there, above the stop. For the stand-in, the shares of the average its mix is drawn to as well, in
-// brackets.
+// Each stop's share there, above the stop. For the balanced average, the shares of the average its mix is drawn to as
+// well, in brackets.
 function drawMixShares(view, ctx, toPixels) {
     const shares = state.stops.length ? sharesAt(view.model, mixAt) : null, drawn = shares && view.model === "standin" ? drawnTo(mixAt) : null;
     shares?.forEach((share, i) => {
@@ -10277,7 +10539,7 @@ function drawMixShares(view, ctx, toPixels) {
     });
 }
 
-// The shares of the average the stand-in's mix is drawn to, at a point.
+// The shares of the average the balanced average's mix is drawn to, at a point.
 function drawnTo(p) {
     const [sx, sy] = boxScale();
     const near = state.stops.map(stop => stopPull(stop) / Math.max(Math.hypot((stop.p[0] - p[0]) * sx, (stop.p[1] - p[1]) * sy), 1e-6)), most = Math.max(...near);
@@ -10308,12 +10570,24 @@ function drawOverlay(view) {
         drawMix(view, ctx, toPixels);
     if (!state.showStops)
         return;
+    // Where a point of the model's sheet shows, which weights shift, some of them out of the box.
+    const shift = weightShift(view.model), onSheet = p => toPixels(unshifted(shift, p));
+    const inBox = draw => {
+        ctx.save();
+        if (shift) {
+            ctx.beginPath();
+            ctx.rect(0, 0, ...size);
+            ctx.clip();
+        }
+        draw();
+        ctx.restore();
+    };
     if (view.model === "series" || view.model === "bounded") {
         drawReflections(ctx, toPixels);
-        drawRings(ctx, toPixels, view.model === "bounded" ? boundedPlaces() : seriesPlaces());
+        inBox(() => drawRings(ctx, onSheet, view.model === "bounded" ? boundedPlaces() : seriesPlaces()));
     }
     if (isSpline(view.model))
-        drawSplineRings(ctx, toPixels, view.model);
+        inBox(() => drawSplineRings(ctx, onSheet, view.model));
 
     const selected = selection !== null ? state.stops[selection] : null;
     if (selected && hasSpread(view)) {
@@ -10388,19 +10662,20 @@ function hitTest(view, point) {
 }
 
 // The color a new stop takes. While the thin plate spline is shown it's the spline's color there, so the spline
-// changes as little as it can; failing that the definition's, if it's shown, then the biharmonic series', and then the
-// bounded biharmonic's, the stand-in's or the shadowed average's; otherwise the stops' colors around it, weighted by the inverse square of how far each is.
+// changes as little as it can; failing that the bounded spline's, if it's shown, then the biharmonic series', and then
+// the bounded biharmonic's, the balanced average's or the shadowed average's; otherwise the stops' colors around it,
+// weighted by the inverse square of how far each is.
 function colorAt(p) {
     if (!state.stops.length)
         return "#7f7f7f";
     const spline = state.models.find(isSpline);
     if (spline) {
-        const { rgb, alpha } = appearance(splineColor(currentSpline(spline), p), state.space);
+        const { rgb, alpha } = appearance(splineColor(currentSpline(spline), shifted(weightShift(spline), p)), state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
     }
     if (state.models.includes("series")) {
-        const { rgb, alpha } = appearance(seriesColorAt(p), state.space);
+        const { rgb, alpha } = appearance(seriesColorAt(shifted(weightShift("series"), p)), state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
     }
@@ -10552,10 +10827,9 @@ function updateControls() {
     $("gridHeading").hidden = $("stopSizeRow").hidden = !grids;
     $("edges").closest(".row").hidden = !grids && !boxed;
     $("mix").checked = state.mix;
-    $("mixRow").hidden = !state.models.some(model => model === "spline" || model === "series" || takesWeights(model));
+    $("mixRow").hidden = !state.models.some(model => model === "spline" || model === "series" || mixesByShares(model));
     $("settleRow").hidden = !state.models.includes("bounded");
     // A field says so when none of the models shown uses it.
-    $("weightNote").hidden = state.models.some(takesWeights);
     $("spreadNote").hidden = state.models.some(model => hasSpread({ model }));
     $("cosines").value = String(state.cosines);
     $("cosinesRow").hidden = !boxed;
@@ -11286,7 +11560,7 @@ dropTarget.addEventListener("drop", event => {
 // With another model first, a made-up one, in which the series is biharmonic, with its tension if it has any, and
 // its spreads if its stops hold discs:
 //
-//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> [ stops | nearest ]? ]? | harmonic | average | shadowed | definition | standin | bounded ] in <space> , <stop># )
+//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> [ stops | nearest ]? ]? | harmonic | average | shadowed | bounded-spline | balanced | bounded ] in <space> , <stop># )
 //   <stop> = <color> <position> [ spread <percentage> ]? [ / <number> ]?
 
 const number = v => String(Math.round(v * 100) / 100 || 0);
@@ -11331,8 +11605,8 @@ function cssText() {
     // The series is the biharmonic model, and it and the averages have nothing for a spread to do.
     const grid = model === "biharmonic" || model === "harmonic" || (takesDiscs(model) && state.seriesStops === "disc");
     // The series' tension is made up too: a number after the model.
-    const name = (model === "series" ? "biharmonic" : model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "");
-    return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid, takesWeights(model)))].join(",\n    ")});`;
+    const name = ({ series: "biharmonic", definition: "bounded-spline", standin: "balanced" }[model] ?? model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "");
+    return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid, true))].join(",\n    ")});`;
 }
 
 // MARK: - More under each box and the pointer
@@ -11348,7 +11622,7 @@ EXTRA.viewAvailable = name => {
     if (name === "pull" || name === "seriesTerm")
         return state.models.includes("series") && influenceAvailable();
     if (name === "territory")
-        return state.models.some(takesWeights) && state.stops.length > 1;
+        return state.models.some(mixesByShares) && state.stops.length > 1;
     if (name === "unheld")
         return state.models.includes("definition");
     if (name === "plane")
@@ -11577,15 +11851,16 @@ function shareTables() {
 }
 
 // How much of each stop's color a box has at a point, for the models whose color is the stops' colors times shares that
-// don't depend on them: null for the definition, whose do, and for the grids, which aren't formulas.
+// don't depend on them: null for the bounded spline, whose do, and for the grids, which aren't formulas.
 function sharesAt(model, p) {
     const count = state.stops.length;
     if (model === "bounded")
         return boundedSharesAt(p);
+    const at = shifted(weightShift(model), p);
     if (model === "series")
-        return shareTables().flatMap(table => tableColor(table, state.cosines, state.cosines, seriesFraction(p))).slice(0, count);
+        return shareTables().flatMap(table => tableColor(table, state.cosines, state.cosines, seriesFraction(at))).slice(0, count);
     if (model === "spline")
-        return shareSplines().flatMap(spline => splineColor(spline, p)).slice(0, count);
+        return shareSplines().flatMap(spline => splineColor(spline, at)).slice(0, count);
     if (!isAverage(model))
         return null;
     // The average of colors that are 1 for one stop and 0 for the others is that stop's share.
