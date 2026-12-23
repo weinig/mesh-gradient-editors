@@ -1776,14 +1776,14 @@ function ringPlaces(i) {
 }
 
 // Where each stop is in the series' box, folded into it, and whether that moved it; and with discs, after each stop's
-// own place, those of its ring. Where stops share a place, the last one is used.
-function seriesPlaces() {
+// own place, those of its ring. Where stops share a place, the last one is used, or with `every`, all of them.
+function seriesPlaces(every = false) {
     const [sx, sy] = boxScale();
     const { size, origin } = seriesBox();
     const places = [];
     const add = (raw, stop, ring) => {
         const position = [folded(raw[0], size[0]), folded(raw[1], size[1])];
-        const existing = places.findIndex(place => place.position[0] === position[0] && place.position[1] === position[1]);
+        const existing = every ? -1 : places.findIndex(place => place.position[0] === position[0] && place.position[1] === position[1]);
         if (existing >= 0)
             places.splice(existing, 1);
         places.push({ position, stop, ring, moved: Math.hypot(position[0] - raw[0], position[1] - raw[1]) > 1e-9 });
@@ -2370,9 +2370,20 @@ MODEL_RENDERERS.series = SeriesRenderer;
 // It's the bounded series' problem with a sheet for each stop where that has one for each component, and "nowhere
 // under 0 and adding up to 1" where that has a range, so it's solved the same way, a few milliseconds at a time. The
 // shares are tables of cosines over the series' box, and take the series' settings: its table's size, up to 32 each
-// way, its tension, what a stop holds, and what's done with a stop outside the box. Stops much closer than a table's
-// finest wave can't all be met, so what each is held to gives a little, by BOUNDED_GIVE.
-const BOUNDED_PULL = 300, BOUNDED_SETTLED = 2e-4, BOUNDED_MOST_STEPS = 3000, BOUNDED_GIVE = 1e-6;
+// way, its tension, what a stop holds, and what's done with a stop outside the box.
+//
+// A table can't go from 1 to 0 in less than its finest wave: held to that, it swings far past both, and the shares
+// never settle. So as two stops come within BOUNDED_NEAR samples of each other, what they're held to goes from all of
+// a stop's own share to half of each one's, which is what's left at every other point when two stops become one. The
+// way from one to the other, which is only as wide as they're apart, is put back as the shares are read: a stop's
+// share is brought to 0 at each stop near it. Each stop has its own color at its point however near another is, and
+// two in one place are an even mix, or as their weights have it. BOUNDED_GIVE is how far what's held may be missed,
+// which keeps the places' matrix sound when two are the same.
+//
+// The pull between the two copies starts weak, at BOUNDED_FIRST_PULL for BOUNDED_FIRST_STEPS steps, which finds the
+// shares' broad shape several times sooner, and ends strong, which is what brings the copies together. A strong pull all
+// along creeps, and can look settled well short of the answer.
+const BOUNDED_FIRST_PULL = 30, BOUNDED_FIRST_STEPS = 200, BOUNDED_PULL = 300, BOUNDED_SETTLED = 2e-4, BOUNDED_MOST_STEPS = 3000, BOUNDED_GIVE = 1e-6, BOUNDED_NEAR = 2.5;
 let boundedSolve = null, boundedSlowly = false;
 
 // The shares `v` at one sample to the nearest that are 0 or more and add up to 1.
@@ -2396,13 +2407,18 @@ function toShares(v, order) {
 
 // One step for every share, as withinStep() takes for every component.
 function boundedStep(solve) {
-    const { N, setUp, cut, correction, tables, count, owners } = solve, all = N * N;
+    if (solve.steps === BOUNDED_FIRST_STEPS) {
+        // The corrections are in units of one over the pull.
+        solve.setUp = solve.setUpFor(BOUNDED_PULL);
+        solve.correction.forEach(values => values.forEach((v, c) => values[c] = v * BOUNDED_FIRST_PULL / BOUNDED_PULL));
+    }
+    const { N, setUp, cut, correction, tables, count, holds } = solve, all = N * N;
     const samples = [], values = new Float64Array(count), order = new Float64Array(count);
     for (let k = 0; k < count; ++k) {
         const toward = new Float64Array(all);
         for (let c = 0; c < all; ++c)
             toward[c] = cut[k][c] - correction[k][c];
-        const table = withinTable(setUp, toward, owners.map(owner => owner === k ? 1 : 0));
+        const table = withinTable(setUp, toward, holds.map(hold => hold[k]));
         samples.push(withinInverse(setUp, table));
         for (let c = 0; c < all; ++c)
             tables[((k >> 2) * all + c) * 4 + (k & 3)] = table[c];
@@ -2420,34 +2436,79 @@ function boundedStep(solve) {
     }
     ++solve.steps;
     solve.apart = most;
-    solve.settled = most < BOUNDED_SETTLED || solve.steps >= BOUNDED_MOST_STEPS;
+    solve.settled = (most < BOUNDED_SETTLED && solve.steps > BOUNDED_FIRST_STEPS) || solve.steps >= BOUNDED_MOST_STEPS;
 }
 
-// Where the shares are held: the series' places, but of a disc's rings only as many as its table can tell apart.
+// Where the shares are held, and what each stop's is held to there: the series' places, but of a disc's rings only as
+// many as its table can tell apart, and none that it can't from another stop.
 function boundedPlaces() {
-    const { size, origin, places } = seriesPlaces(), apart = Math.max(...size) / Math.min(state.cosines, WITHIN_MOST_SAMPLES);
+    const { size, origin, places } = seriesPlaces(true), sample = Math.max(...size) / Math.min(state.cosines, WITHIN_MOST_SAMPLES), near = BOUNDED_NEAR * sample;
+    const between = (a, b) => Math.hypot(a.position[0] - b.position[0], a.position[1] - b.position[1]);
     const kept = [];
     for (const place of places) {
-        if (!place.ring || !kept.some(other => other.stop === place.stop && Math.hypot(other.position[0] - place.position[0], other.position[1] - place.position[1]) < apart))
+        if (!place.ring || (!kept.some(other => other.stop === place.stop && between(other, place) < sample) && !places.some(other => !other.ring && other.stop !== place.stop && between(other, place) < near)))
             kept.push(place);
     }
-    return { size, origin, places: kept };
+    // 0 for places too far apart to matter to each other, to 1 for the same place, and level there: two places all but
+    // together, held to values any further apart, would hold the shares to a slope.
+    const nearness = apart => Math.max(0, 1 - (apart / near) ** 2) ** 2;
+    const holds = kept.map(place => {
+        const hold = state.stops.map((_, i) => i === place.stop ? 1 : 0);
+        for (const other of kept) {
+            if (other.stop !== place.stop && (place.ring || !other.ring))
+                hold[other.stop] = Math.max(hold[other.stop], nearness(between(place, other)));
+        }
+        const total = hold.reduce((a, b) => a + b, 0);
+        return hold.map(v => v / total);
+    });
+    // For each stop, the ones near it: where, how far, and how much of its share is brought to 0 there. That's all of
+    // it but for the last of the way out, so that nothing jumps as a stop goes.
+    const points = kept.filter(place => !place.ring);
+    const nearby = state.stops.map((_, i) => points.filter(place => place.stop !== i).map(({ position }) => {
+        const apart = between(points[i], { position });
+        return { position, apart, amount: clamp(20 * (1 - apart / near), 0, 1) };
+    }).filter(({ apart, amount }) => apart > 0 && amount > 0));
+    return { size, origin, places: kept, holds, nearby, near };
 }
 
+// What a stop's share is multiplied by at a place in the series' box, for the stops near it: 0 at each of them, and 1
+// from as far off as they are from it.
+const nearShare = (nearby, [x, y]) => nearby.reduce((product, { position, apart, amount }) => {
+    const t = Math.min(1, Math.hypot(x - position[0], y - position[1]) / apart);
+    return product * (1 - amount * (1 - t * t * (3 - 2 * t)));
+}, 1);
+
 // The shares for the stops where they are, as far as they've got. With `advance` it first takes steps for a few
-// milliseconds. When a stop moves it goes on from what it had.
+// milliseconds. When a stop moves it goes on from what it had, and starts over if one went far.
 function boundedShares(advance = false) {
     const box = boundedPlaces(), N = Math.min(state.cosines, WITHIN_MOST_SAMPLES), tension = boxTension();
     const key = JSON.stringify([box, N, tension]);
     if (boundedSolve?.key !== key) {
-        // The stops with a place of their own, and which of them each place is for: a disc is several.
-        const { size, origin, places } = box, stops = [...new Set(places.map(place => place.stop))], count = stops.length;
-        const last = boundedSolve?.count === count && boundedSolve.N === N ? boundedSolve : null;
+        const { size, places, holds, nearby, near } = box, count = state.stops.length;
+        const points = places.filter(place => !place.ring).map(place => place.position);
+        const between = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+        const last = boundedSolve?.count === count && boundedSolve.N === N && points.every((point, i) => between(point, boundedSolve.points[i]) < near) ? boundedSolve : null;
+        // Where two stops are all but one, how their shares differ away from them is the last thing a solve gets
+        // right, and it's next to nothing: so what's gone on from has their shares evened out, by how near they are.
+        const even = points.map(a => points.map(b => Math.max(0, 1 - (between(a, b) / near) ** 2) ** 8));
+        const goOn = shares => {
+            const from = even.map(row => row.reduce((a, b) => a + b, 0));
+            return shares.map((_, k) => {
+                const sum = new Float64Array(N * N);
+                shares.forEach((share, j) => {
+                    const by = even[j][k] / from[j];
+                    if (by)
+                        share.forEach((v, c) => sum[c] += by * v);
+                });
+                return sum;
+            });
+        };
+        const setUpFor = pull => withinSetUp({ size, tension, places: places.map(place => place.position) }, N, pull, BOUNDED_GIVE);
         boundedSolve = {
-            key, N, count, stops, owners: places.map(place => stops.indexOf(place.stop)),
-            setUp: withinSetUp({ size, tension, places: places.map(place => place.position) }, N, BOUNDED_PULL, BOUNDED_GIVE),
-            cut: last?.cut ?? stops.map(() => new Float64Array(N * N).fill(1 / count)),
-            correction: last?.correction ?? stops.map(() => new Float64Array(N * N)),
+            key, N, count, size, holds, nearby,
+            points, setUpFor, setUp: setUpFor(BOUNDED_FIRST_PULL),
+            cut: last ? goOn(last.cut) : points.map(() => new Float64Array(N * N).fill(1 / count)),
+            correction: last ? goOn(last.correction) : points.map(() => new Float64Array(N * N)),
             groups: Math.ceil(count / 4), tables: new Float32Array(Math.ceil(count / 4) * N * N * 4),
             steps: 0, settled: false, revision: (boundedSolve?.revision ?? 0) + 1,
         };
@@ -2471,13 +2532,13 @@ const BOUNDED_NONE = 1e-4;
 
 // Each stop's share at a point, 0 to 1 across and down the gradient box, with the stops' weights.
 function boundedSharesAt(p) {
-    const { N, count, stops, tables, groups } = boundedShares(), at = seriesFraction(p);
+    const { N, count, size, nearby, tables, groups } = boundedShares(), at = seriesFraction(p), place = [at[0] * size[0], at[1] * size[1]];
     const shares = state.stops.map(() => 0);
     for (let group = 0; group < groups; ++group) {
         tableColor(tables.subarray(group * N * N * 4, (group + 1) * N * N * 4), N, N, at).forEach((share, k) => {
             const i = group * 4 + k;
             if (i < count)
-                shares[stops[i]] = Math.max(0, share - BOUNDED_NONE) * stopPull(state.stops[stops[i]]);
+                shares[i] = Math.max(0, share - BOUNDED_NONE) * nearShare(nearby[i], place) * stopPull(state.stops[i]);
         });
     }
     const total = shares.reduce((a, b) => a + b, 0);
@@ -2495,12 +2556,25 @@ const TERRITORY_SHADER = `fn territoryColor(color: vec4f, most: vec2f) -> vec4f 
 
 const BOUNDED_COLOR = {
     head: binding => `
+// A stop, and which of what's after the stops are the ones near it. For those, 'color' is the place, one over how far
+// it is and how much to take off there, and 'pull' and 'first' are the series' box's size.
 struct BoundedStop {
     color: vec4f,
     pull: f32,
+    first: f32,
+    end: f32,
 }
 @group(0) @binding(${binding}) var<storage, read> boundedStops: array<BoundedStop>;
-${TERRITORY_SHADER}fn boundedColor(at: vec2u) -> vec4f {
+${TERRITORY_SHADER}fn nearShare(stop: u32, at: vec2f) -> f32 {
+    var product = 1.0;
+    for (var i = u32(boundedStops[stop].first); i < u32(boundedStops[stop].end); i++) {
+        let near = boundedStops[i];
+        product *= 1.0 - near.color.w * (1.0 - smoothstep(0.0, 1.0, distance(at * vec2f(near.pull, near.first), near.color.xy) * near.color.z));
+    }
+    return product;
+}
+fn boundedColor(at: vec2u) -> vec4f {
+    let place = sums.window.xy + (vec2f(at) + 0.5) / vec2f(sums.size) * sums.window.zw;
     var color = vec4f(0.0);
     var total = 0.0;
     var most = vec2f(0.0);
@@ -2508,7 +2582,7 @@ ${TERRITORY_SHADER}fn boundedColor(at: vec2u) -> vec4f {
     for (var group = 0u; group < sums.groups; group++) {
         let shares = max(seriesGroup(at, group) - ${BOUNDED_NONE}, vec4f(0.0));
         for (var k = 0u; k < 4u; k++) {
-            let share = shares[k] * boundedStops[group * 4u + k].pull;
+            let share = shares[k] * boundedStops[group * 4u + k].pull * nearShare(group * 4u + k, place);
             color += boundedStops[group * 4u + k].color * share;
             total += share;
             if (share > most.x) {
@@ -2533,10 +2607,16 @@ class BoundedRenderer extends SeriesRenderer {
         super(device, options, BOUNDED_COLOR);
     }
 
-    // The stops in their tables' order, their pulls 0 where a table has room for more.
+    // The stops, their pulls 0 where a table has room for more, and then the ones near each.
     packExtra() {
-        const { groups, stops } = this.gradient.series, packed = new Float32Array(groups * 4 * 8);
-        stops.forEach(([pull, ...color], i) => packed.set([...color, pull], i * 8));
+        const { groups, stops, size, nearby } = this.gradient.series;
+        const packed = new Float32Array((groups * 4 + nearby.flat().length) * 8);
+        let next = groups * 4;
+        stops.forEach(([pull, ...color], i) => {
+            packed.set([...color, pull, next, next + nearby[i].length], i * 8);
+            for (const { position, apart, amount } of nearby[i])
+                packed.set([...position, 1 / apart, amount, ...size], next++ * 8);
+        });
         return this.stopBuffer = this.storageBuffer(this.stopBuffer ?? null, packed);
     }
 }
@@ -2544,8 +2624,8 @@ MODEL_RENDERERS.bounded = BoundedRenderer;
 
 // The shares a box's renderer takes, a step further each time they're asked for until they settle.
 function rendererShares(colors, territory) {
-    const { N, stops, groups, tables, revision } = boundedShares(true);
-    const series = { cosines: N, cut: N, groups, revision, territory, stops: stops.map(i => [stopPull(state.stops[i]), ...colors[i]]) };
+    const { N, size, nearby, groups, tables, revision } = boundedShares(true);
+    const series = { cosines: N, cut: N, groups, revision, territory, size, nearby, stops: state.stops.map((stop, i) => [stopPull(stop), ...colors[i]]) };
     Object.defineProperty(series, "table", { value: tables.slice(), enumerable: false });
     return series;
 }

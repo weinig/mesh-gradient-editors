@@ -228,3 +228,54 @@ test("the mix at the pointer is drawn for every model with shares, and follows t
     }
     t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
 });
+
+test("two stops brought together in the bounded biharmonic stay shares, and come to an even mix of both", async t => {
+    state.models = ["bounded"];
+    set("space", "srgb");
+    set("numbers", true);
+    await preset("Six stops");
+    const colors = stopColors(), at = [0.45, 0.45], away = [];
+    for (let i = 0; i < 20; ++i)
+        for (let j = 0; j < 14; ++j)
+            away.push([(i + 0.5) / 20, (j + 0.5) / 14]);
+    state.stops[0].p = at.slice();
+    let last = null;
+    for (const apart of [0.03, 0.01, 0.002, 1e-5, 0]) {
+        state.stops[1].p = [at[0] + apart, at[1]];
+        const solve = await settleShares();
+        t.below(solve.steps, BOUNDED_MOST_STEPS - 1, `${apart} apart: it settles (${solve.steps} steps)`);
+        let past = 0;
+        for (const p of away)
+            for (let g = 0; g < solve.groups; ++g)
+                for (const v of tableColor(solve.tables.subarray(g * solve.N ** 2 * 4, (g + 1) * solve.N ** 2 * 4), solve.N, solve.N, seriesFraction(p)))
+                    past = Math.max(past, -v, v - 1);
+        t.below(past, 0.03, `${apart} apart: how far a share is past 0 or 1`);
+        if (apart)
+            [0, 1].forEach(i => t.above(boundedSharesAt(state.stops[i].p)[i], 0.99, `${apart} apart: stop ${i + 1}'s share at itself`));
+        changed();
+        t.below(boxMiss(await grab(BOUNDED), p => mixed(boundedSharesAt(p), colors)), 2e-3, `${apart} apart: the box's worst miss`);
+        const shares = away.map(boundedSharesAt);
+        if (last && apart < 1e-3)
+            t.below(Math.max(...shares.map((v, i) => Math.hypot(...v.map((share, k) => share - last[i][k])))), 0.05, `${apart} apart: the change from the last`);
+        last = shares;
+    }
+    t.below(Math.max(...last.map(v => Math.abs(v[0] - v[1]))), 1e-3, "in one place, both have the same share everywhere");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});
+
+test("the bounded biharmonic comes to the same shares however its stops got there", async t => {
+    await preset("Six stops");
+    const places = [[0.1, 0.1], [0.5, 0.5], [0.3, 0.42]], sample = () => Array.from({ length: 60 }, (_, i) => boundedSharesAt([(i % 10 + 0.5) / 10, (Math.floor(i / 10) + 0.5) / 6])).flat();
+    for (const place of places) {
+        // Dragged there, a few steps at a time, by way of the stop next to it.
+        for (let i = 1; i <= 20; ++i) {
+            state.stops[1].p = place.map((v, axis) => v + (0.02 - 0.001 * i) * (axis ? 3 : 5));
+            boundedShares(true);
+        }
+        state.stops[1].p = place.slice();
+        const { steps } = await settleShares(), dragged = sample();
+        boundedSolve = null;
+        await settleShares();
+        t.below(difference(dragged, sample()), 0.01, `${place}: the most a share differs, after ${steps} steps`);
+    }
+});

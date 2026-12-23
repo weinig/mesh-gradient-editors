@@ -46,9 +46,18 @@ The amounts are good up to about 4. At 12 it has hard scalloped edges, where the
 
 A solve over the whole box with a layer for each stop, where the definition has one for each color component. From
 nothing it took 260 to 640 rounds here, each a transform there and back of every layer, and after 80 to 200 rounds
-it was still off by 0.014 to 0.004. It
-wasn't solved on a GPU.
+it was still off by 0.014 to 0.004. It wasn't solved on a GPU.
 
 It's in the freeform editor as Bounded biharmonic, solved on the CPU with tables of 32 by 32 cosines, going on from the
-last answer when a stop moves. From nothing it settles in 0.2 to 1 s for most presets and 2 to 4 s for the ones with the
-most stops, a few milliseconds a frame. Drawing it is a sum of the tables, and a new color or weight needs no solve.
+last answer when a stop moves. From nothing it settles in 0.1 to 1.4 s for most presets, and 2 to 6 s or more for the
+ones with the most stops, a few milliseconds a frame. Drawing it is a sum of the tables, and a new color or weight needs
+no solve.
+
+Two things it needed there:
+
+- **Stops close together.** A table can't go from 1 to 0 in less than its finest wave. Two stops 0.3% of the box apart
+  had shares from -3.5 to 4.5, and never settled. Now as two stops come within 2.5 samples, what they're held to goes
+  from 1 and 0 to a half each, and the way from one to the other is put back when the shares are read. The shares stay
+  within 0.03 of 0 to 1, each stop keeps its color, and two in one place are an even mix.
+- **A pull that starts weak.** With a strong pull all along the solve crept, and said it had settled up to 0.18 off,
+  so the shares depended on where a stop had come from. At 30 for 200 steps and then 300, they don't, to 0.01.
