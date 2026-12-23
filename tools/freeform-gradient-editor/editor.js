@@ -293,7 +293,7 @@ PRESETS.push(...[
     },
     {
         name: "Louder and quieter stops",
-        note: "Six stops alike but for their weights, which only the averages use: show the Weighted average and the Shadowed average. The pink stop's 2 makes it count as if it were four times as near, and the blue one's −2 as if it were four times as far. The other models draw them all the same.",
+        note: "Six stops alike but for their weights, which four models use: the Weighted average, the Shadowed average, the Stand-in and the Bounded biharmonic. In the first three the pink stop's 2 makes it count as if it were four times as near, and the blue one's −2 as if it were four times as far. In the Bounded biharmonic they make its share count four times as much, and a quarter as much. The other models draw them all the same.",
         state: {
             width: 600, height: 400,
             stops: [
@@ -2683,9 +2683,9 @@ const MIX_OPTIONS = {
 };
 const mixOptions = model => Object.fromEntries(Object.entries(MIX_OPTIONS).filter(([, option]) => option.model === model).map(([name]) => [name, state[name]]));
 
-// What a stop's weight multiplies its nearness by: each 1 makes the stop count as if it were twice as near, and each
-// −1 half. 0 is no weight. Whatever it is, the stop has its own color at its point, and far enough under 0 the
-// gradient is the one without the stop.
+// What a stop's weight multiplies its nearness by, or in the bounded biharmonic its share: each 1 makes the stop count
+// as if it were twice as near, or doubles its share, and each −1 halves it. 0 is no weight. Whatever it is, the stop
+// has its own color at its point, and far enough under 0 the gradient is the one without the stop.
 const stopPull = stop => 2 ** clamp(stop.weight ?? 0, -40, 40);
 
 // The average's color at a point, 0 to 1 across and down the box: premultiplied, in the interpolation space.
