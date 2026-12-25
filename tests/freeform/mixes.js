@@ -144,10 +144,20 @@ test("each stop's territory is the color of the stop with the most share", async
     await preset("Six stops");
     state.stops[1].weight = 1;
     await settleShares();
+    const plain = {};
+    for (const model of state.models)
+        plain[model] = (await grab(MODELS.indexOf(model))).values;
     set("view", "territory");
     const colors = stopColors();
     for (const model of state.models) {
-        const readout = await grab(MODELS.indexOf(model));
+        const view = views[MODELS.indexOf(model)];
+        t.below(difference((await grab(MODELS.indexOf(model))).values, plain[model]), 1e-6, `${model}: what's read back is still its gradient`);
+        // The picture is the second renderer's.
+        const from = { solveKey: "territory", solveSpace: state.space, solveWindow: viewWindow(), readKey: null, readout: null };
+        requestReadback(from, view.influence, 0);
+        for (let tries = 0; tries < 100 && !from.readout; ++tries)
+            await sleep(50);
+        const readout = from.readout;
         let wrong = 0, count = 0;
         for (let y = 5; y < readout.height; y += 11) {
             for (let x = 5; x < readout.width; x += 11) {

@@ -143,6 +143,9 @@ const views = [...document.querySelectorAll(".view")].map(figure => ({
     // A second renderer, which solves the selected curve's or stop's influence.
     influence: null,
     influenceKey: null,
+    // What was last solved and read back of the influence, or of an editor's own view of one number, as for the
+    // gradient above: what the cross-section and 3D then show.
+    shape: { solveKey: null, readKey: null, reading: false, readAgain: false, readout: null },
 }));
 // The models, in the order of their boxes.
 const MODELS = views.map(view => view.model);
@@ -264,8 +267,9 @@ function render() {
             }
             view.target = view.context.getCurrentTexture().createView();
             renderer.encode(encoder, view.target, ...renderer.solvedSize);
-            // The influence is solved as a gradient of its own, drawn over by the visualization.
-            if (scalarShown(view) && influence.gradient && influence.solvedSize)
+            // The influence is solved as a gradient of its own, drawn over by the visualization. An editor's picture in
+            // place of the gradient is drawn over it here.
+            if (secondShown(view) && influence.gradient && influence.solvedSize)
                 influence.encode(encoder, view.target, ...influence.solvedSize);
             drawn.push(view);
         }
@@ -294,6 +298,26 @@ function render() {
     drawPanels();
 }
 
+// Runs `encode`, which has `renderer` encode a solve, and keeps how many compute dispatches that took, for Numbers.
+function countDispatches(renderer, encoder, encode) {
+    const begin = encoder.beginComputePass;
+    let count = 0;
+    encoder.beginComputePass = (...pass) => {
+        const compute = begin.apply(encoder, pass), dispatch = compute.dispatchWorkgroups;
+        compute.dispatchWorkgroups = (...size) => {
+            ++count;
+            dispatch.apply(compute, size);
+        };
+        return compute;
+    };
+    try {
+        encode();
+    } finally {
+        delete encoder.beginComputePass;
+    }
+    renderer.dispatches = count;
+}
+
 // Encodes solving `renderer`'s gradient for a box, if it isn't solved for one that size already. Returns whether it
 // did.
 function encodeSolve(renderer, encoder, width, height) {
@@ -301,7 +325,7 @@ function encodeSolve(renderer, encoder, width, height) {
         return false;
     if (renderer.solvedSize?.[0] === width && renderer.solvedSize?.[1] === height)
         return false;
-    renderer.encodeSolve(encoder);
+    countDispatches(renderer, encoder, () => renderer.encodeSolve(encoder));
     renderer.solvedSize = [width, height];
     return true;
 }
@@ -323,7 +347,7 @@ function encodeSolves(view, encoder, viewWidth, viewHeight) {
     }
     if (relaxing && !data.isEmpty && (view.relaxedSize?.[0] !== width || view.relaxedSize?.[1] !== height)) {
         if (view.renderer.prepare(width, height)) {
-            encodeRelaxation(view.renderer, encoder, 2 ** state.steps);
+            countDispatches(view.renderer, encoder, () => encodeRelaxation(view.renderer, encoder, 2 ** state.steps));
             view.renderer.solvedSize = [width, height];
             solved = true;
         }
@@ -334,14 +358,16 @@ function encodeSolves(view, encoder, viewWidth, viewHeight) {
     // What a readback of this solve decodes it with.
     view.solveSpace = state.space;
     view.solveWindow = viewWindow();
-    if (scalarShown(view)) {
-        const influence = { ...windowed(gradientData(view.model, true)), naturalEdges: naturalEdges() };
+    if (secondShown(view)) {
+        const influence = { ...windowed(gradientData(view.model, scalarShown(view) ? true : "picture")), gamutMapping: state.gamutMapping === "map" ? 1 : 0,
+            naturalEdges: naturalEdges() };
         const influenceKey = JSON.stringify(influence);
         if (influenceKey !== view.influenceKey) {
             view.influence.setGradient(influence);
             view.influenceKey = influenceKey;
         }
         solved = encodeSolve(view.influence, encoder, width, height) || solved;
+        Object.assign(view.shape, { solveKey: `${state.view} ${influenceKey} ${width}x${height}`, solveSpace: "srgb-linear", solveWindow: viewWindow(), solveView: state.view });
     }
     return solved;
 }
@@ -583,6 +609,10 @@ const SCALAR_MODE = 6;
 // the editor's own SCALAR_VIEWS in its model's box.
 const scalarShown = view => (state.view === "influence" || SCALAR_VIEWS[state.view] === view.model) && viewAvailable(state.view);
 
+// Whether a box draws its second renderer's gradient over its own: for one number, or for an editor's view that's a
+// picture made from the gradient, which its first renderer still solves, to be read back.
+const secondShown = view => scalarShown(view) || (!!EXTRA.pictureShown?.(view) && viewAvailable(state.view));
+
 function viewAvailable(name) {
     const extra = EXTRA.viewAvailable?.(name);
     if (extra !== undefined)
@@ -662,24 +692,32 @@ function requestReadbacks() {
     if (!device || gpuError || !(state.crossSection || state.sheet || state.numbers || state.sample))
         return;
     for (const view of views) {
-        if (view.figure.hidden || !view.renderer?.levels.length || !view.solveKey)
+        if (view.figure.hidden)
             continue;
-        const level = state.view === "level" ? shownLevel(view) : 0;
-        const key = `${view.solveKey} ${level}`;
-        if (key === view.readKey)
-            continue;
-        if (view.reading) {
-            view.readAgain = true;
-            continue;
-        }
-        view.readKey = key;
-        readBack(view, level);
+        requestReadback(view, view.renderer, state.view === "level" && view.renderer?.levels.length ? shownLevel(view) : 0);
+        if (scalarShown(view) && (state.crossSection || state.sheet || state.numbers))
+            requestReadback(view.shape, view.influence, 0);
     }
 }
 
-async function readBack(view, index) {
-    view.reading = true;
-    const level = view.renderer.levels[index];
+// Reads back what `renderer` solved into `from`, a view or its shape, if it's changed.
+function requestReadback(from, renderer, level) {
+    if (!renderer?.levels.length || !from.solveKey)
+        return;
+    const key = `${from.solveKey} ${level}`;
+    if (key === from.readKey)
+        return;
+    if (from.reading) {
+        from.readAgain = true;
+        return;
+    }
+    from.readKey = key;
+    readBack(from, renderer, level);
+}
+
+async function readBack(from, renderer, index) {
+    from.reading = true;
+    const level = renderer.levels[index];
     const { width, height } = level;
     const buffer = (size, usage) => device.createBuffer({ size: Math.max(16, size), usage });
     const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, mappable = GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST;
@@ -702,11 +740,11 @@ async function readBack(view, index) {
     encoder.copyBufferToBuffer(values, 0, valuesRead, 0, values.size);
     encoder.copyBufferToBuffer(weights, 0, weightsRead, 0, weights.size);
     device.queue.submit([encoder.finish()]);
-    const space = view.solveSpace, crop = view.solveWindow;
+    const space = from.solveSpace, crop = from.solveWindow, shown = from.solveView;
     try {
         await Promise.all([valuesRead.mapAsync(GPUMapMode.READ), weightsRead.mapAsync(GPUMapMode.READ)]);
-        view.readout = {
-            width, height, space, level: index, stats: null, window: crop,
+        from.readout = {
+            width, height, space, level: index, stats: null, window: crop, view: shown,
             values: new Float32Array(valuesRead.getMappedRange()).slice(0, width * height * 4),
             weights: new Float32Array(weightsRead.getMappedRange()).slice(0, width * height),
         };
@@ -715,10 +753,10 @@ async function readBack(view, index) {
     }
     for (const b of [values, weights, valuesRead, weightsRead])
         b.destroy();
-    view.reading = false;
-    if (view.readAgain) {
-        view.readAgain = false;
-        view.readKey = null;
+    from.reading = false;
+    if (from.readAgain) {
+        from.readAgain = false;
+        from.readKey = null;
         requestReadbacks();
     }
     drawPanels();
@@ -800,6 +838,26 @@ function weightAt(readout, p) {
     return weights[clamp(Math.floor(v * height), 0, height - 1) * width + clamp(Math.floor(u * width), 0, width - 1)];
 }
 
+// The influence, or another view of one number, as read back: null until it has been.
+const shapeReadout = view => view.shape.readout?.view === state.view ? view.shape.readout : null;
+
+// That number at a point. An editor's own can be stored other than as it is.
+const shapeAt = (readout, p) => {
+    const value = sampleReadout(readout, p)[0];
+    return EXTRA.scalarValue?.(value) ?? value;
+};
+
+// The color the view gives a stored number: influenceColor() in the shader, over 0 to 255.
+function shapeColor(value) {
+    const mixed = (a, b, t) => a.map((v, k) => v + (b[k] - v) * clamp(t, 0, 1));
+    const orange = [0.95, 0.45, 0.1];
+    const color = value < 0 ? mixed([1, 1, 1], [0.16, 0.42, 0.95], -value * 4) : value <= 1 ? mixed([1, 1, 1], orange, value) : mixed(orange, [0.45, 0.05, 0.05], (value - 1) * 4);
+    return `rgb(${color.map(v => Math.round(255 * v)).join(", ")})`;
+}
+
+// What that number is called.
+const shapeName = () => EXTRA.scalarName?.() ?? "influence";
+
 // MARK: - Under each box
 
 const PLOT_COLORS = ["#e5484d", "#30a46c", "#0090ff"];
@@ -845,7 +903,8 @@ function drawPanels() {
 function drawPlot(view) {
     const { ctx, width, height } = sizeCanvas(view.plot);
     const ink = isDark() ? "255, 255, 255" : "0, 0, 0";
-    const readout = view.readout;
+    // With one number in the box, its curve in place of the color's.
+    const scalar = scalarShown(view), readout = scalar ? shapeReadout(view) : view.readout;
     if (!readout) {
         ctx.fillStyle = `rgba(${ink}, 0.5)`;
         ctx.fillText("Reading the solve…", 8, 16);
@@ -856,13 +915,15 @@ function drawPlot(view) {
     const samples = [];
     for (let i = 0; i <= count; ++i) {
         const t = i / count, p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        samples.push({ ...appearance(sampleReadout(readout, p), readout.space), weight: weightAt(readout, p) });
+        samples.push(scalar ? { rgb: [shapeAt(readout, p)], fill: shapeColor(sampleReadout(readout, p)[0]), alpha: 1, weight: weightAt(readout, p) }
+            : { ...appearance(sampleReadout(readout, p), readout.space), weight: weightAt(readout, p) });
     }
-    // The other box's colors along the same line, to draw dashed.
-    const other = state.otherCurves ? views.find(other => other !== view && !other.figure.hidden && other.readout)?.readout : null;
+    // The other box's colors along the same line, to draw dashed, or its number if that's what this box shows.
+    const readoutOf = other => scalar ? scalarShown(other) && shapeReadout(other) : other.readout;
+    const others = state.otherCurves ? views.find(other => other !== view && !other.figure.hidden && readoutOf(other)) : null, other = others ? readoutOf(others) : null;
     const otherSamples = other ? samples.map((_, i) => {
         const t = i / count, p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-        return appearance(sampleReadout(other, p), other.space);
+        return scalar ? { rgb: [shapeAt(other, p)] } : appearance(sampleReadout(other, p), other.space);
     }) : [];
     const all = [...samples, ...otherSamples].flatMap(s => s.rgb);
     const lo = Math.min(0, ...all) - 0.05, hi = Math.max(1, ...all) + 0.05;
@@ -871,7 +932,7 @@ function drawPlot(view) {
     const x = t => left + t * plotWidth, y = v => top + (hi - v) / (hi - lo) * plotHeight;
 
     samples.forEach((sample, i) => {
-        ctx.fillStyle = cssColor(sample);
+        ctx.fillStyle = sample.fill ?? cssColor(sample);
         ctx.fillRect(x((i - 0.5) / count), 4, plotWidth / count + 0.6, 12);
     });
     ctx.fillStyle = `rgba(${ink}, 0.6)`;
@@ -880,7 +941,7 @@ function drawPlot(view) {
     ctx.fillText("A", left / 2, 10);
     ctx.fillText("B", width - right / 2, 10);
 
-    // Past 0 or 1, the color is clipped.
+    // Past 0 or 1, the color is clipped, or a stop's share is one no average would have.
     ctx.fillStyle = `rgba(${ink}, 0.07)`;
     ctx.fillRect(left, top, plotWidth, y(1) - top);
     ctx.fillRect(left, y(0), plotWidth, top + plotHeight - y(0));
@@ -914,12 +975,18 @@ function drawPlot(view) {
         ctx.stroke();
         ctx.setLineDash([]);
     };
+    const curveColors = scalar ? [`rgb(${ink})`] : PLOT_COLORS;
+    if (scalar) {
+        ctx.fillStyle = `rgba(${ink}, 0.6)`;
+        ctx.textAlign = "left";
+        ctx.fillText(shapeName(), left + 4, y(1) + 9);
+    }
     if (otherSamples.length) {
         ctx.globalAlpha = 0.6;
-        [0, 1, 2].forEach(k => line(otherSamples.map(s => s.rgb[k]), PLOT_COLORS[k], [3, 3]));
+        otherSamples[0].rgb.forEach((_, k) => line(otherSamples.map(s => s.rgb[k]), curveColors[k], [3, 3]));
         ctx.globalAlpha = 1;
     }
-    [0, 1, 2].forEach(k => line(samples.map(s => s.rgb[k]), PLOT_COLORS[k]));
+    samples[0].rgb.forEach((_, k) => line(samples.map(s => s.rgb[k]), curveColors[k]));
     if (samples.some(s => s.alpha < 0.999))
         line(samples.map(s => s.alpha), `rgba(${ink}, 0.6)`, [4, 3]);
 }
@@ -957,11 +1024,13 @@ function sheetHeight(space) {
     return heights.find(height => height.value === value) ?? heights[0];
 }
 
-// One component of the solution as a height over the box, colored as the gradient is: the colors as a surface.
+// One component of the solution as a height over the box, colored as the gradient is: the colors as a surface. Or with
+// one number in the box, that number's surface in the view's own colors. A surface that goes far past the range is
+// drawn less high, so that it fits.
 function drawSheet(view) {
     const { ctx, width, height } = sizeCanvas(view.sheet);
     const ink = isDark() ? "255, 255, 255" : "0, 0, 0";
-    const readout = view.readout;
+    const scalar = scalarShown(view), readout = scalar ? shapeReadout(view) : view.readout;
     if (!readout) {
         ctx.fillStyle = `rgba(${ink}, 0.5)`;
         ctx.fillText("Reading the solve…", 8, 16);
@@ -970,10 +1039,12 @@ function drawSheet(view) {
     const longest = Math.max(state.width, state.height);
     const extentX = state.width / longest, extentY = state.height / longest;
     const columns = Math.max(2, Math.round(56 * extentX)), rows = Math.max(2, Math.round(56 * extentY));
-    const shown = sheetHeight(readout.space);
+    const shown = scalar ? { value: "c0", short: shapeName(), range: [0, 1] } : sheetHeight(readout.space);
     const [low, high] = shown.range;
     const component = Number(shown.value.slice(1));
     const heightAt = p => {
+        if (scalar)
+            return shapeAt(readout, p);
         const color = sampleReadout(readout, p);
         const value = straightComponent(color, component, readout.space);
         return (value - low) / (high - low);
@@ -984,10 +1055,11 @@ function drawSheet(view) {
         for (let i = 0; i <= columns; ++i)
             heights[j].push(heightAt([i / columns, j / rows]));
     }
-    const zScale = 0.4;
+    const every = heights.flat(), least = Math.min(0, ...every), most = Math.max(1, ...every);
+    const zScale = 0.4 * Math.min(1, 1.8 / (most - least)), middle = (least + most) / 2;
     const fit = Math.min(width, height * 1.3) * 0.56;
     const project = (u, v, z) => {
-        const x0 = (u - 0.5) * extentX, y0 = (v - 0.5) * extentY, z0 = z * zScale;
+        const x0 = (u - 0.5) * extentX, y0 = (v - 0.5) * extentY, z0 = 0.2 + (z - middle) * zScale;
         const cosYaw = Math.cos(sheetYaw), sinYaw = Math.sin(sheetYaw);
         const xr = x0 * cosYaw - y0 * sinYaw, yr = x0 * sinYaw + y0 * cosYaw;
         const cosTilt = Math.cos(sheetTilt), sinTilt = Math.sin(sheetTilt);
@@ -1021,7 +1093,8 @@ function drawSheet(view) {
         for (let i = 0; i < columns; ++i) {
             const quad = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]].map(([a, b]) => project(a / columns, b / rows, heights[b][a]));
             const depth = quad.reduce((sum, p) => sum + p[2], 0) / 4;
-            const fill = cssColor(appearance(sampleReadout(readout, [(i + 0.5) / columns, (j + 0.5) / rows]), readout.space));
+            const center = sampleReadout(readout, [(i + 0.5) / columns, (j + 0.5) / rows]);
+            const fill = scalar ? shapeColor(center[0]) : cssColor(appearance(center, readout.space));
             items.push({ depth, draw: () => {
                 ctx.beginPath();
                 quad.forEach(([px, py], k) => k ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
@@ -1056,6 +1129,7 @@ function drawSheet(view) {
             } });
         }
     }
+    items.push(...EXTRA.sheetMarks?.({ view, ctx, project, scalar, component, range: [low, high], heightAt, ink }) ?? []);
     items.sort((p, q) => p.depth - q.depth);
     for (const item of items)
         item.draw();
@@ -1120,7 +1194,27 @@ function numbersText(view) {
     const percent = value => `${(100 * value / count).toFixed(value && value < count / 1000 ? 2 : 1)}%`;
     return `${grid} ${held.toLocaleString()} held (${percent(held)}). ${percent(outside)} outside ${GAMUT_NAMES[state.gamut]}` +
         (outside ? `, up to ${furthest.toFixed(3)} past 0 to 1.` : ".") +
-        ` Oklab L from ${darkest.toFixed(3)} to ${lightest.toFixed(3)}.` + (EXTRA.numbers?.(view, readout) ?? "");
+        ` Oklab L from ${darkest.toFixed(3)} to ${lightest.toFixed(3)}.` + shapeRangeText(view) + (EXTRA.numbers?.(view, readout) ?? "");
+}
+
+// How far the one number in the box goes, if it shows one: the rest of the numbers are the gradient's.
+function shapeRangeText(view) {
+    const readout = scalarShown(view) ? shapeReadout(view) : null;
+    if (!readout)
+        return "";
+    if (!readout.goes) {
+        const { width, height, window: [left, top, across, down] } = readout;
+        let least = Infinity, most = -Infinity;
+        for (let y = Math.round(top * height); y < Math.round((top + down) * height); ++y) {
+            for (let x = Math.round(left * width); x < Math.round((left + across) * width); ++x) {
+                const stored = readout.values[(y * width + x) * 4], value = EXTRA.scalarValue?.(stored) ?? stored;
+                least = Math.min(least, value);
+                most = Math.max(most, value);
+            }
+        }
+        readout.goes = [least, most];
+    }
+    return ` Those are the gradient's; the ${shapeName()} shown goes from ${readout.goes.map(v => (Math.abs(v) < 0.0005 ? 0 : v).toFixed(3)).join(" to ")}.`;
 }
 
 // MARK: - Cross-section

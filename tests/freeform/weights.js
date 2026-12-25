@@ -102,3 +102,16 @@ test("every model's CSS has the weights, and the views of a sheet's parts leave 
     t.equal(weightShift("spline"), null, "the linear part isn't shifted");
     state.view = "gradient";
 });
+
+test("a view of a part of one model leaves the others' weights and limits as they are", async t => {
+    state.models = ["spline", "definition", "series", "biharmonic"];
+    await preset("Louder and quieter stops");
+    set("limit", "clamp");
+    for (const [view, model] of [["gradient", null], ["plane", "spline"], ["term", "spline"], ["partial", "series"], ["seriesTerm", "series"], ["mirror", "series"]]) {
+        set("view", view);
+        for (const other of SHIFTED_MODELS)
+            t.equal(!!gradientData(other).shift, other !== model, `${view}: whether the ${other} is shifted`);
+        for (const other of ["spline", "series"])
+            t.equal(!!gradientData(other).limit, other !== model || view === "mirror", `${view}: whether the ${other} is clamped`);
+    }
+});

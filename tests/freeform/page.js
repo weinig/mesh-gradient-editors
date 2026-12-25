@@ -61,8 +61,13 @@ test("a preset's note shows when its info button is clicked", async t => {
 test("every info button shows something, whatever is checked", async t => {
     for (const id of ["crossSection", "sheet", "numbers", "normalization"])
         t.ok(!state[id], `${id} is off`);
+    // Each box has one, so every box is shown.
+    state.models = MODELS.slice();
+    changed();
+    await sleep(300);
     for (const button of document.querySelectorAll("button.info")) {
-        if (button.disabled)
+        // One that goes with a setting that isn't shown isn't either.
+        if (button.disabled || !button.getClientRects().length)
             continue;
         const notes = $(button.getAttribute("aria-controls"));
         const wasHidden = notes.hidden;

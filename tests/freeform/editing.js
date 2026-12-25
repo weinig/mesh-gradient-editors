@@ -192,3 +192,19 @@ test("the paper's two points make a ramp in the spline and the biharmonic model"
         t.below(Math.abs(sampleReadout(readout, [0.5, 0.1])[0] - at(0.5)), index ? 0.03 : 0.001, `${views[index].model}: the same up and down the box`);
     }
 });
+
+test("Delete while a stop is dragged removes it and leaves the others alone", async t => {
+    await preset("Four stops");
+    const others = state.stops.filter((_, i) => i !== 1).map(stop => stop.p.slice());
+    const mouse = pointer(0), [x, y] = state.stops[1].p;
+    mouse.fire("pointerdown", x, y);
+    await sleep(40);
+    mouse.fire("pointermove", x - 0.05, y + 0.05);
+    press("Delete");
+    t.equal(state.stops.length, 3, "the stop goes");
+    mouse.fire("pointermove", 0.5, 0.5);
+    mouse.fire("pointermove", -0.4, 1.4);
+    mouse.fire("pointerup", -0.4, 1.4);
+    await sleep(100);
+    t.equal(JSON.stringify(state.stops.map(stop => stop.p)), JSON.stringify(others), "and the rest stay where they were, dragged or let go outside the box");
+});

@@ -123,3 +123,34 @@ test("solved within is offered, drawn as it settles, and said in the numbers", a
     t.equal(state.limit, "within", "the setting is kept");
     t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
 });
+
+test("solved within, stops however close stay within the stops' colors and keep their own, as drawn too", async t => {
+    state.models = ["series"];
+    set("numbers", true);
+    set("space", "srgb");
+    set("cosines", "32");
+    set("seriesStops", "point");
+    set("tension", 0);
+    await preset("Two stops close together");
+    set("limit", "within");
+    for (const apart of [0.05, 0.01, 0.003]) {
+        state.stops[0].p = [0.5 - apart / 2, 0.5];
+        state.stops[1].p = [0.5 + apart / 2, 0.5];
+        changed();
+        const bounded = await settleWithin(), colors = stopColors();
+        t.below(bounded.steps, WITHIN_MOST_STEPS, `${apart} apart: it settles (${bounded.steps} steps)`);
+        t.below(pastRange(sampledSeries(), colors), 0.03, `${apart} apart: how far its table is past the stops' colors`);
+        t.below(Math.max(...state.stops.map((stop, i) => Math.max(...seriesColorAt(stop.p).map((v, k) => Math.abs(v - colors[i][k]))))), 1e-6, `${apart} apart: how far a stop is from its color`);
+        const readout = await grab(SERIES);
+        t.below(boxMiss(readout, seriesColorAt), 3e-3, `${apart} apart: how far the box is from it`);
+    }
+    t.ok(/closer together than the table's waves/.test(numbersText(views[SERIES])), "the numbers say what's done about them");
+    // In one place they're an even mix, which is where bringing them together ends.
+    const near = sampledSeries();
+    state.stops[0].p = [0.5, 0.5];
+    state.stops[1].p = [0.5, 0.5];
+    changed();
+    await settleWithin();
+    t.below(furthest(near, sampledSeries()), 0.15, "bringing them together ends where they're in one place");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});

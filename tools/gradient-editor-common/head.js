@@ -42,5 +42,7 @@ const SCALAR_VIEWS = {};
 
 // What an editor adds to the shared page: defaultModels, the boxes shown to start with if not all of them;
 // viewAvailable(name), for its own views; numbers(view, readout), more text
-// under a box; sample(view, p), more lines for the color under the pointer.
+// under a box; sample(view, p), more lines for the color under the pointer; pictureShown(view), whether a box draws
+// gradientData(model, "picture") over its gradient; scalarName() and scalarValue(v), what a view of one number calls it
+// and the number a stored one stands for; sheetMarks(), what else to draw in 3D.
 const EXTRA = {};

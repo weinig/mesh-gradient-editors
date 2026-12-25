@@ -29,7 +29,7 @@ const PRESETS = [
     },
     {
         name: "Three stops",
-        note: "With three stops the thin plate spline is a plane through them. Show the biharmonic grid, set Edges to Natural and Stops hold to One texel, and it's the same plane.",
+        note: "With three stops the thin plate spline is a plane through them. Show the biharmonic grid, set Edges to Natural and Grid stop size to One texel, and it's the same plane.",
         state: {
             width: 600, height: 400,
             stops: [stop(0.2, 0.25, "#f94144"), stop(0.8, 0.3, "#f9c74f"), stop(0.45, 0.8, "#277da1")],
@@ -159,7 +159,7 @@ const PRESETS = [
     },
     {
         name: "Finch et al., Figure 8: two points make a ramp",
-        note: "After Figure 8 of the thin-plate spline paper, without its curve: two points alone give a straight ramp across the whole box. The thin plate spline is that ramp exactly. This sets Edges to Natural and Stops hold to One texel, as the paper has them, so the biharmonic grid is the same ramp when it's shown; they stay set when you choose another preset. With Mirrored edges or discs its ramp flattens toward the sides, as the biharmonic series' does. The harmonic model only rings each stop, and the weighted average makes a step between them, not a ramp.",
+        note: "After Figure 8 of the thin-plate spline paper, without its curve: two points alone give a straight ramp across the whole box. The thin plate spline is that ramp exactly. This sets Edges to Natural and Grid stop size to One texel, as the paper has them, so the biharmonic grid is the same ramp when it's shown; they stay set when you choose another preset. With Mirrored edges or discs its ramp flattens toward the sides, as the biharmonic series' does. The harmonic model only rings each stop, and the weighted average makes a step between them, not a ramp.",
         state: {
             width: 500, height: 500,
             stops: [stop(0.3, 0.5, "#4d4d4d"), stop(0.8, 0.5, "#f2f2f2")],
@@ -401,6 +401,8 @@ function acceptsState(data) {
         data.splineDrawing = "pixel";
     data.normalization = !!data.normalization;
     data.reach = !!data.reach;
+    data.addedPoints = !!data.addedPoints;
+    data.pushes = data.pushes !== false;
     if (!LIMITS.includes(data.limit))
         data.limit = "none";
     if (!SERIES_STOPS.includes(data.seriesStops))
@@ -434,6 +436,8 @@ function presetState(index) {
         splineDrawing: state?.splineDrawing ?? "pixel",
         normalization: state?.normalization ?? false,
         reach: state?.reach ?? false,
+        addedPoints: state?.addedPoints ?? false,
+        pushes: state?.pushes ?? true,
         limit: state?.limit ?? "none",
         seriesStops: state?.seriesStops ?? "point",
         tension: state?.tension ?? 0,
@@ -472,7 +476,7 @@ const SHIFTED_MODELS = ["spline", "definition", "series", "biharmonic"];
 // The shift for a model with the weights as they are, in units of the box's shorter side, or null if there's none.
 // The views that show a part of a sheet show it as it is.
 function weightShift(model) {
-    if (!SHIFTED_MODELS.includes(model) || PART_VIEWS.includes(state.view) || state.view === "mirror" || state.stops.length < 2)
+    if (!SHIFTED_MODELS.includes(model) || showsPart(model) || (model === "series" && state.view === "mirror") || state.stops.length < 2)
         return null;
     const weights = state.stops.map(stop => clamp(stop.weight ?? 0, -SHIFT_MOST, SHIFT_MOST)), order = weights.slice().sort((a, b) => a - b);
     const middle = (order[(order.length - 1) >> 1] + order[order.length >> 1]) / 2, most = Math.max(...weights.map(weight => Math.abs(weight - middle)));
@@ -1602,6 +1606,14 @@ function limitedComponent(v, { low, high, lowKnee, highKnee }, k) {
     return v;
 }
 
+// A model's color as its box has it: clamped or eased into the stops' colors, if that's what's chosen.
+function keptColor(color, model) {
+    if ((model !== "spline" && model !== "series") || (state.limit !== "clamp" && state.limit !== "ease"))
+        return color;
+    const limit = stopLimits(stopColors());
+    return color.map((v, k) => limitedComponent(v, limit, k));
+}
+
 // A renderer's limit as its shader takes it, or one that's off.
 function packedLimit(limit) {
     const data = new ArrayBuffer(80);
@@ -2163,7 +2175,10 @@ function currentSeries() {
         fittedSeries = { key, series, table: seriesTable(series, state.cosines) };
     }
     // Solved within the stops' colors, the table is the bounded one, as far as it has got.
-    return solvesWithin() ? { ...fittedSeries, table: withinSeries(fittedSeries.series, stopColors(), false).table } : fittedSeries;
+    if (!solvesWithin())
+        return fittedSeries;
+    const { table, kept } = withinSeries(fittedSeries.series, stopColors(), false);
+    return { ...fittedSeries, table, kept };
 }
 
 // A point of the gradient box, 0 to 1 across and down it, in the series' box, 0 to 1 across and down that.
@@ -2174,7 +2189,10 @@ function seriesFraction(p) {
 }
 
 // The series' color at a point of the gradient box: premultiplied, in the interpolation space.
-const seriesColorAt = p => tableColor(currentSeries().table, state.cosines, state.cosines, seriesFraction(p));
+function seriesColorAt(p) {
+    const { table, kept } = currentSeries(), at = seriesFraction(p);
+    return withinColor(tableColor(table, state.cosines, state.cosines, at), kept, at);
+}
 
 
 // MARK: - The series solved within the stops' colors
@@ -2189,9 +2207,45 @@ const seriesColorAt = p => tableColor(currentSeries().table, state.cosines, stat
 // correction draws the two together. The table's step is a division for each cosine and a small solve for the
 // stops, as the series' own fit is, and the other's is a clamp for each sample. It takes hundreds of steps, so it's
 // taken a few milliseconds at a time, from where it had got to, and the box is drawn again until it settles.
+//
+// A table can't go from one color to another in less than its finest wave, and held to that it swings far past both.
+// So stops within BOUNDED_NEAR samples of each other are held to a mix of their colors, as the bounded biharmonic's
+// shares are, and what that leaves off each stop's color is put back around it, out to its nearest stop. Two in one
+// place are an even mix. Between its samples the table can still be a little past the range, and is cut off there.
 const solvesWithin = () => (state.limit === "within" || state.limit === "hull") && state.models.includes("series") && state.stops.length > 0;
-const WITHIN_PULL = 100, WITHIN_RELAXED = 1.6, WITHIN_SETTLED = 1e-5, WITHIN_MOST_STEPS = 6000, WITHIN_BUDGET = 8, WITHIN_MOST_SAMPLES = 32;
+const WITHIN_PULL = 100, WITHIN_RELAXED = 1.6, WITHIN_SETTLED = 1e-5, WITHIN_MOST_STEPS = 6000, WITHIN_BUDGET = 8, WITHIN_MOST_SAMPLES = 32, WITHIN_GIVE = 1e-9;
 let within = null;
+
+// What a bounded table needs to be the gradient: the range it's kept to, and for each stop near another its place, one
+// over how far the nearest is, and what's put back there.
+function withinKept({ size, places, holds }, colors, limits) {
+    const own = places.map((place, i) => ({ ...place, hold: holds[i] })).filter(place => !place.ring), near = [];
+    for (const { position, stop, hold } of own) {
+        if (hold[stop] === 1)
+            continue;
+        const apart = Math.min(...own.filter(other => other.stop !== stop).map(other => Math.hypot(position[0] - other.position[0], position[1] - other.position[1])));
+        const held = mixed(hold, colors);
+        if (apart > 0)
+            near.push({ position, over: 1 / apart, by: colors[stop].map((v, k) => v - held[k]) });
+    }
+    const none = [0, 0, 0, 0];
+    return { size, near, limit: { low: limits.map(([low]) => low), high: limits.map(([, high]) => high), lowKnee: none, highKnee: none } };
+}
+
+// A bounded table's color, at a point 0 to 1 across and down the series' box, made the gradient's. keptSeries() in
+// SERIES_COLOR has to match it.
+function withinColor(color, kept, [u, v]) {
+    if (!kept)
+        return color;
+    const x = folded(u * kept.size[0], kept.size[0]), y = folded(v * kept.size[1], kept.size[1]);
+    const whole = color.slice();
+    for (const { position, over, by } of kept.near) {
+        const t = Math.min(1, Math.hypot(x - position[0], y - position[1]) * over), much = 1 - t * t * (3 - 2 * t);
+        for (let k = 0; k < 4; ++k)
+            whole[k] += much * by[k];
+    }
+    return whole.map((v, k) => clamp(v, kept.limit.low[k], kept.limit.high[k]));
+}
 
 // Samples to a table's cosines and back, for one component: N samples each way at (i + 1/2) / N, N even. A cosine at the
 // other end of the box is the same but for its sign, which is + for an even one and − for an odd, so each sum is over
@@ -2330,11 +2384,12 @@ function withinSeries(series, colors, advance) {
     // At most 32 samples each way, whatever the table's size: a step is a few thousand sums of that many terms for
     // each component, and the table's further cosines stay 0.
     const N = Math.min(state.cosines, WITHIN_MOST_SAMPLES);
-    const key = JSON.stringify([series.places, series.size, series.tension, N, state.cosines, series.stops.map(stop => colors[stop])]);
+    const box = boundedPlaces(), { size, places, holds } = box;
+    const key = JSON.stringify([places, size, series.tension, N, state.cosines, colors]);
     if (within?.key !== key) {
-        const setUp = withinSetUp(series, N);
+        const setUp = withinSetUp({ size, tension: series.tension, places: places.map(place => place.position) }, N, WITHIN_PULL, WITHIN_GIVE);
         const limits = [0, 1, 2, 3].map(k => [Math.min(...colors.map(color => color[k])), Math.max(...colors.map(color => color[k]))]);
-        const values = [0, 1, 2, 3].map(k => series.stops.map(stop => colors[stop][k]));
+        const held = holds.map(hold => mixed(hold, colors)), values = [0, 1, 2, 3].map(k => held.map(color => color[k]));
         // A start: what it had, or the series itself cut off to the range.
         let cut = within?.N === N ? within.cut : null, correction = within?.N === N ? within.correction : null;
         if (!cut) {
@@ -2343,7 +2398,7 @@ function withinSeries(series, colors, advance) {
             correction = [0, 1, 2, 3].map(() => new Float64Array(N * N));
         }
         cut.forEach((samples, k) => samples.forEach((v, c) => samples[c] = clamp(v, ...limits[k])));
-        within = { key, N, setUp, limits, values, cut, correction, cosines: state.cosines, table: new Float32Array(state.cosines * state.cosines * 4), steps: 0, settled: false, revision: (within?.revision ?? 0) + 1 };
+        within = { key, N, setUp, limits, kept: withinKept(box, colors, limits), values, cut, correction, cosines: state.cosines, table: new Float32Array(state.cosines * state.cosines * 4), steps: 0, settled: false, revision: (within?.revision ?? 0) + 1 };
         withinStep();
     }
     if (advance && !within.settled) {
@@ -2491,9 +2546,39 @@ fn seriesPixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
 // the stops' weights are a small system solved on the CPU, the table of cosines is made from them, and each texel of
 // every level takes the table's color at its center, to be visualized and read back as the grid models' solutions
 // are. The gradient itself is drawn from the grid too, or with `perPixel`, from the table at every pixel.
-const SERIES_COLOR = { head: binding => limitShader(binding), color: at => `limited(seriesColor(${at}))` };
+//
+// For a table that's solved within the stops' colors, `near` has what's put back around stops that are close together.
+const SERIES_COLOR = {
+    head: binding => `${limitShader(binding)}
+struct SeriesNear {
+    place: vec2f,
+    over: f32,
+    by: vec4f,
+}
+struct SeriesKept {
+    size: vec2f,
+    count: u32,
+    near: array<SeriesNear>,
+}
+@group(0) @binding(${binding + 1}) var<storage, read> seriesKept: SeriesKept;
+fn keptSeries(at: vec2u) -> vec4f {
+    var color = seriesColor(at);
+    if (seriesKept.count > 0u) {
+        let u = sums.window.xy + (vec2f(at) + 0.5) / vec2f(sums.size) * sums.window.zw;
+        let place = (1.0 - abs(1.0 - (u - 2.0 * floor(0.5 * u)))) * seriesKept.size;
+        for (var i = 0u; i < seriesKept.count; i++) {
+            let near = seriesKept.near[i];
+            color += near.by * (1.0 - smoothstep(0.0, 1.0, distance(place, near.place) * near.over));
+        }
+    }
+    return limited(color);
+}
+`,
+    color: at => `keptSeries(${at})`,
+};
 class SeriesRenderer extends WebGPUFreeformGradientRenderer {
-    // `color` is how a pixel's color is had from the sums, and what else that reads, which packExtra() returns.
+    // `color` is how a pixel's color is had from the sums, and what else that reads, whose buffers packExtra()
+    // returns.
     constructor(device, options, color = SERIES_COLOR) {
         super(device, options);
         const module = device.createShaderModule({ code: seriesGridShader(color) });
@@ -2511,18 +2596,25 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
             primitive: { topology: "triangle-list" },
         });
         this.limitUniforms = device.createBuffer({ size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-        this.extra = null;
+        this.nearBuffer = null;
+        this.extra = [];
     }
 
     packExtra() {
-        this.device.queue.writeBuffer(this.limitUniforms, 0, packedLimit(this.gradient.limit));
-        return this.limitUniforms;
+        const { limit, series: { kept } } = this.gradient, near = kept?.near ?? [];
+        this.device.queue.writeBuffer(this.limitUniforms, 0, packedLimit(kept?.limit ?? limit));
+        const packed = new Float32Array(4 + 8 * Math.max(1, near.length));
+        packed.set(kept?.size ?? [1, 1]);
+        new Uint32Array(packed.buffer, 8, 1)[0] = near.length;
+        near.forEach(({ position, over, by }, i) => packed.set([...position, over, 0, ...by], 4 + 8 * i));
+        this.nearBuffer = this.storageBuffer(this.nearBuffer, packed);
+        return [this.limitUniforms, this.nearBuffer];
     }
 
     // Sums the series one way for a grid `width` by `height` over the part `shown` of its box, into buffers kept for
     // `name`, and returns the bindings that read them, from `binding` on.
     encodeSums(pass, name, shown, width, height, binding) {
-        const { device } = this, { cosines, cut, balanced, groups = 1, territory } = this.gradient.series;
+        const { device } = this, { cosines, cut, balanced, groups = 1, territory = 0 } = this.gradient.series;
         let kept = this.sums.get(name);
         const room = (buffer, size) => buffer && buffer.size >= size;
         if (!kept || !room(kept.columns, width * cut * groups * 16) || !room(kept.rows, height * cut * 4)) {
@@ -2539,7 +2631,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         }
         const uniforms = new ArrayBuffer(48);
         new Float32Array(uniforms, 0, 4).set(shown);
-        new Uint32Array(uniforms, 16, 7).set([width, height, cosines, cut, balanced ? 1 : 0, groups, territory ? 1 : 0]);
+        new Uint32Array(uniforms, 16, 7).set([width, height, cosines, cut, balanced ? 1 : 0, groups, territory]);
         device.queue.writeBuffer(kept.uniforms, 0, uniforms);
         this.sumPipelines.forEach((pipeline, i) => {
             pass.setPipeline(pipeline);
@@ -2573,7 +2665,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         pass.setBindGroup(0, this.bindGroup(this.pixelPipeline, [
             { binding: 0, resource: { buffer: this.displayUniforms } },
             ...sums,
-            { binding: 33, resource: { buffer: this.extra } },
+            ...this.extra.map((buffer, i) => ({ binding: 33 + i, resource: { buffer } })),
         ]));
         pass.draw(3);
         pass.end();
@@ -2600,7 +2692,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
                 this.pass.setBindGroup(0, this.bindGroup(this.seriesPipeline, [
                     ...sums,
                     { binding: 3, resource: this.view(level.values.textures[0]) },
-                    { binding: 4, resource: { buffer: this.extra } },
+                    ...this.extra.map((buffer, i) => ({ binding: 4 + i, resource: { buffer } })),
                 ]));
                 this.pass.dispatchWorkgroups(Math.ceil(level.width / 8), Math.ceil(level.height / 8));
             }
@@ -2802,9 +2894,19 @@ function boundedSharesAt(p) {
 const mixed = (shares, colors) => [0, 1, 2, 3].map(k => shares.reduce((sum, share, i) => sum + share * colors[i][k], 0));
 
 // For Each stop's territory: the color of the stop with the most share, fainter the less that is, with a dark line where
-// another has nearly as much. `most` is the two largest shares.
-const TERRITORY_SHADER = `fn territoryColor(color: vec4f, most: vec2f) -> vec4f {
-    return select(color * (0.3 + 0.7 * most.x), vec4f(0.0, 0.0, 0.0, 1.0), most.x - most.y < 0.02);
+// another has nearly as much. `most` is the two largest shares. `kind` is territoryKind(): a hue isn't premultiplied,
+// so it isn't made fainter, and black is another color in hwb.
+const territoryKind = () => state.space === "hwb" ? 5 : 2 + (HUE_INDEX[state.space] ?? -1);
+const TERRITORY_SHADER = `fn territoryColor(color: vec4f, most: vec2f, kind: u32) -> vec4f {
+    if (most.x - most.y < 0.02) {
+        return vec4f(0.0, 0.0, select(0.0, 100.0, kind == 5u), 1.0);
+    }
+    var faded = color * (0.3 + 0.7 * most.x);
+    if (kind >= 2u) {
+        let hue = select(kind - 2u, 0u, kind == 5u);
+        faded[hue] = color[hue];
+    }
+    return faded;
 }
 `;
 
@@ -2847,8 +2949,8 @@ fn boundedColor(at: vec2u) -> vec4f {
             }
         }
     }
-    if (sums.territory == 1u) {
-        return territoryColor(own, most / total);
+    if (sums.territory > 0u) {
+        return territoryColor(own, most / total, sums.territory);
     }
     return color / total;
 }
@@ -2871,7 +2973,8 @@ class BoundedRenderer extends SeriesRenderer {
             for (const { position, apart, amount } of nearby[i])
                 packed.set([...position, 1 / apart, amount, ...size], next++ * 8);
         });
-        return this.stopBuffer = this.storageBuffer(this.stopBuffer ?? null, packed);
+        this.stopBuffer = this.storageBuffer(this.stopBuffer ?? null, packed);
+        return [this.stopBuffer];
     }
 }
 MODEL_RENDERERS.bounded = BoundedRenderer;
@@ -3200,7 +3303,7 @@ fn averageColor(p: vec2f) -> vec4f {
             break;
         }
     }
-    ${territory ? territoryOf(centers, "count") : ""}
+    ${territory ? territoryOf(centers, "count", territory) : ""}
     var color = vec4f(0.0);
     for (var i = 0u; i < count; i++) {
         color += ${centers}[i].color * shares[i];
@@ -3211,7 +3314,7 @@ fn averageColor(p: vec2f) -> vec4f {
 };
 
 // In place of the mix, the territory a point is in, from `shares`, which don't have to add up to 1.
-const territoryOf = (centers, count) => `
+const territoryOf = (centers, count, kind) => `
     var sum = 0.0;
     var first = 0u;
     var largest = vec2f(0.0);
@@ -3224,7 +3327,7 @@ const territoryOf = (centers, count) => `
             largest.y = max(largest.y, shares[i]);
         }
     }
-    return territoryColor(${centers}[first].color, largest / sum);
+    return territoryColor(${centers}[first].color, largest / sum, ${kind}u);
 `;
 
 // The average's color at a point in units of the box's shorter side. `uniforms` and `centers` name a shader's own.
@@ -3253,7 +3356,7 @@ fn averageColor(p: vec2f) -> vec4f {
             total += share;
             ${territory ? "shares[i] = share;" : ""}
         }
-        ${territory ? territoryOf(centers, `${uniforms}.count`) : "return color / total;"}
+        ${territory ? territoryOf(centers, `${uniforms}.count`, territory) : "return color / total;"}
     }
     for (var d = 0u; d < ${shadowDirections / 2}u; d++) {
         let direction = shadowDirections[d];
@@ -3279,7 +3382,7 @@ fn averageColor(p: vec2f) -> vec4f {
             shares[i] += dot(sides[i], by);
         }` : ""}
     }
-    ${territory ? territoryOf(centers, `${uniforms}.count`) : "return color / total;"}
+    ${territory ? territoryOf(centers, `${uniforms}.count`, territory) : "return color / total;"}
 }
 `;
 
@@ -3526,6 +3629,9 @@ function rendererSeries(colors, scalar) {
     if (solvesWithin() && state.view !== "seriesTerm") {
         const bounded = withinSeries(series, colors, true);
         shown.revision = bounded.revision;
+        // Its first few cosines alone are shown as they are.
+        if (shown.cut === shown.cosines)
+            shown.kept = bounded.kept;
         Object.defineProperty(shown, "table", { value: bounded.table.slice(), enumerable: false });
     }
     return shown;
@@ -3546,8 +3652,10 @@ function seriesPart(x, y, width, height) {
     return [...corner, opposite[0] - corner[0], opposite[1] - corner[1]];
 }
 
-// The views that show a part of the spline or of the series in place of the whole gradient.
-const PART_VIEWS = ["plane", "term", "partial", "seriesTerm"];
+// The views that show a part of the spline or of the series in place of the whole gradient, and whose box each is in.
+// The other models' boxes show their gradients.
+const PART_VIEWS = { plane: "spline", term: "spline", partial: "series", seriesTerm: "series" };
+const showsPart = model => PART_VIEWS[state.view] === model;
 
 // Whether the series' box shows something of its own in place of the gradient: its table, or the box among its
 // mirror images. Stops aren't edited there.
@@ -3558,7 +3666,9 @@ const seriesShows = view => view.model === "series" && (state.view === "table" |
 
 // The gradient as MeshShader2's renderer takes it: each stop a point, held out to its spread. The thin plate
 // spline, the cosine series and the averages have the stops' points alone, and what's made from them.
-function gradientData(model, influence = false) {
+// `part` is true for the box's one number, and "picture" for what's drawn over its gradient: the stops' territories.
+function gradientData(model, part = false) {
+    const influence = part === true, territory = part === "picture" ? territoryKind() : 0;
     // For the influence, the selected stop is 1 and the others 0, in srgb-linear.
     const colors = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : stopColors();
     const formula = isSpline(model) || model === "series" || mixesByShares(model);
@@ -3572,7 +3682,7 @@ function gradientData(model, influence = false) {
     // The series is a sum taken along rows and columns, which a shift bends, so with weights it's drawn from the grid.
     const perPixel = !influence && state.splineDrawing === "pixel" && !(shift && model === "series");
     // The whole gradient is kept to the stops' colors, if it's kept at all: not a part of it, nor one number.
-    const limit = !influence && (state.limit === "clamp" || state.limit === "ease") && colors.length && !PART_VIEWS.includes(state.view) ? stopLimits(colors) : null;
+    const limit = !influence && (state.limit === "clamp" || state.limit === "ease") && colors.length && !showsPart(model) ? stopLimits(colors) : null;
     return {
         space: influence ? spaceIndex("srgb-linear") : spaceIndex(state.space), resolution: solveResolution(), model,
         isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
@@ -3580,9 +3690,9 @@ function gradientData(model, influence = false) {
         ...(shift ? { shift } : {}),
         ...(weighs ? { pulls: state.stops.map(stop => 2 ** clamp(stop.weight ?? 0, -HARMONIC_MOST, HARMONIC_MOST)) } : {}),
         ...(isSpline(model) ? { spline: rendererSpline(colors, influence, model), perPixel, limit: model === "spline" ? limit : null } : {}),
-        ...(isAverage(model) ? { average: { ...averageCenters(colors, model), territory: !influence && state.view === "territory" }, perPixel: perPixel && (model !== "standin" || state.stops.length <= STAND_IN_MOST_AT_PIXELS) } : {}),
+        ...(isAverage(model) ? { average: { ...averageCenters(colors, model), territory }, perPixel: perPixel && (model !== "standin" || state.stops.length <= STAND_IN_MOST_AT_PIXELS) } : {}),
         ...(model === "bounded" && points.length ? {
-            series: rendererShares(colors, !influence && state.view === "territory"), perPixel, seriesGrid: seriesPart(...viewWindow()), shown: seriesPart(0, 0, 1, 1),
+            series: rendererShares(colors, territory), perPixel, seriesGrid: seriesPart(...viewWindow()), shown: seriesPart(0, 0, 1, 1),
         } : {}),
         // The parts of the series' box the grid covers and the view shows. Among its mirror images the series' box
         // is the middle third of what's drawn, which only the table draws.
@@ -3599,14 +3709,14 @@ __COMMON_PAGE__
 
 const MODEL_ABOUT = {
     spline: {
-        note: "A stiff sheet laid over thin pegs on an endless plane. It passes exactly through every stop, bends as little as it can between them, and beyond them keeps going in a straight line. It's a formula of the stops, worked out here at every pixel, as WebKit draws it, or at each texel of the grid the other models solve on. Tension, in Settings, makes it the spline in tension (∆²u − τ²∆u = 0, in the whole plane): U becomes K0(τr) + ln(τr/2) + γ, the linear part a constant, and far from the stops the sheet is a skin with no slope to carry on, so it goes far less past the stops' colors and is the same in any box. A stop's weight moves where the sheet is read: each point takes its color from nearer the heavy stops, twice as near for each 1. WebKit reads a weight but doesn't draw with it yet.",
+        note: "A stiff sheet laid over thin pegs on an endless plane. It passes exactly through every stop, bends as little as it can between them, and beyond them keeps going in a straight line. It's a formula of the stops, worked out here at every pixel, as WebKit draws it, or at each texel of the grid the other models solve on. Tension, in Settings, makes it the spline in tension (∆²u − τ²∆u = 0, in the whole plane): U becomes K0(τr) + ln(τr/2) + γ, the linear part a constant, and far from the stops the sheet is a skin with no slope to carry on, so it goes far less past the stops' colors. The tension is a length, so unless it's measured in the stops' scale the same stops in a box of another size give another gradient. A stop's weight moves where the sheet is read: each point takes its color from nearer the heavy stops, twice as near for each 1. WebKit reads a weight but doesn't draw with it yet.",
         pros: ["Exact, so every engine can match", "The smoothest possible blend", "Nothing to tune: no grid, no stop size, no edges", "Cheap to draw, and what freeform-gradient() draws in WebKit", "Stops can go anywhere, even outside the box"],
         cons: ["Overshoots, often far", "Runs away in straight lines past the stops", "Every stop affects the whole box", "Needs special cases for one stop, stops on a line, and stops in the same place", "Cost grows with the number of stops", "No room for a spread, or for lines"],
         source: "Made here, from the thin plate spline, the spline in tension and the hull of the stops' colors. docs/freeform.md in this editor's repository argues for each choice.",
         spec: "A spec would define the formula, how positions are normalized, and what happens when stops share a position or sit on a line. Nothing depends on resolution, so engines can match each other apart from rounding.",
     },
     series: {
-        note: "The same stiff sheet as the thin plate spline (∆²u = 0), in a box whose edges are mirrors, so the sheet meets each edge flat. Such a sheet is a sum of the cosines that fit the box, and a stop's pull on it has a known amount of each, so the answer can be written down: a small solve for the stops' weights, as the spline has, then a table of cosines, added up here at every pixel. The whole series has no end, but its cosines shrink so fast that a small table is enough. Tension, in Settings, makes the sheet a stretched skin as well (∆²u − τ²∆u = 0): near a stop it's still the stiff sheet, and further than 1/τ away it's the harmonic model's skin, so it goes less far past the stops' colors and each stop shows more as a spot. Weights move where the sheet is read, as in the thin plate spline, and with them it's drawn from the grid.",
+        note: "The same stiff sheet as the thin plate spline (∆²u = 0), in a box whose edges are mirrors, so the sheet meets each edge flat. Such a sheet is a sum of the cosines that fit the box, and a stop's pull on it has a known amount of each, so the answer can be written down: a small solve for the stops' weights, as the spline has, then a table of cosines, added up here at every pixel. The whole series has no end, but its cosines shrink so fast that a small table is enough. With tension they shrink more slowly, and it takes more of them. Tension, in Settings, makes the sheet a stretched skin as well (∆²u − τ²∆u = 0): near a stop it's still the stiff sheet, and further than 1/τ away it's the harmonic model's skin, so it goes less far past the stops' colors and each stop shows more as a spot. Weights move where the sheet is read, as in the thin plate spline, and with them it's drawn from the grid.",
         pros: ["A formula, so every engine can match, to a stated tolerance", "As smooth as the spline", "Ends at the box's edges, so it stays bounded and overshoots less", "No special cases: one stop, stops on a line and stops outside the box all work", "Drawing cost doesn't grow with the number of stops"],
         cons: ["Still overshoots between and past the stops", "Depends on the box: the same stops in a box of another shape give other colors", "The table is cut off somewhere, which shows most at the stops", "Every stop affects the whole box", "As written here, no lines, no edges but mirrors, and a spread only as a ring of points"],
         source: "The textbook series for a rectangular plate: Navier's double trigonometric series (1820), with cosines for edges that stay flat in place of his sines for edges that are pinned, and one of its two sums in closed form, as in Lévy's single series (1899). It's the model Finch, Snyder and Hoppe solve on a grid, in a box with mirrored edges.",
@@ -3629,26 +3739,26 @@ const MODEL_ABOUT = {
     shadowed: {
         note: "The weighted average, looking out from each point. In every direction the nearer stops hide the ones behind them, so a stop colors the ground out to the stops around it and little past them. A direction is shared by the stops in it, each by its distance and how squarely it's faced, and counts for as much as its nearest stop is near. It's a sum over 32 directions at every pixel. How sharply stops hide each other, how fast a color falls away and how many directions there are can be changed in Settings. A stop's weight makes it count as if it were nearer, twice as near for each 1, or further for each −1; under about −12 it's as if the stop weren't there.",
         pros: ["Never overshoots: every color is a mix of the stops'", "Nothing to solve, so it's a short shader and nothing else", "Any weight works, over or under 0", "Doesn't depend on the box, or on how big the stops are drawn", "A stop's color stays near it, where the plain average's leaks across the box"],
-        cons: ["Level at every stop, so a stop put on a slope makes a small flat there", "A stop added in the color already there changes the gradient around it", "Cost grows with the number of stops", "Two numbers were chosen by measuring: how sharply stops hide each other, and how fast a stop's color falls away"],
+        cons: ["Level at every stop, so a stop put on a slope makes a small flat there, or creased there if it falls away by 1 / distance", "A stop added in the color already there changes the gradient around it", "Cost grows with the number of stops", "Two numbers were chosen by measuring: how sharply stops hide each other, and how fast a stop's color falls away"],
         source: "Made here, from Shepard's average (1968) and the Voronoi cell a point would have among the stops, which natural neighbor interpolation shares colors by (Sibson, 1981).",
         spec: "A spec would give the formula, its two numbers, and whether the directions are a count or an integral. Nothing depends on a grid or a solver.",
     },
     definition: {
-        note: "What we'd propose a freeform gradient be: of all the sheets through the stops whose every color is a mix of the stops', the one that bends and stretches least. It's the thin plate spline with a tension of 1 in the box's shorter side, solved within the hull of the stops' colors. Where the plain sheet would leave the hull, points are added that push it back in, the dark dots. It's then a formula, summed at every pixel. The settings, but how it's drawn, are for the other models and don't change it. The sheet before it's held, under Visualize, shows what the dots are holding in. Weights move where the sheet is read, as in the thin plate spline, always to a place in the box, so its colors stay mixes of the stops'.",
-        pros: ["Never overshoots: every color is a mix of the stops'", "Smooth at the stops, with no peaks", "A stop added in the color already there changes next to nothing", "Doesn't depend on the box's edges, and stops can go outside it", "Said in one sentence, whatever solves it"],
-        cons: ["The most to solve: rounds of finding where the sheet has to be held", "Fifty to two hundred terms to sum at a pixel, where the thin plate spline has one for each stop", "Held at places on a grid, so it's within the hull to a tolerance", "Weights aren't part of the sentence, but a step after it"],
+        note: "What we'd propose a freeform gradient be: of all the sheets through the stops whose every color is a mix of the stops', the one that bends and stretches least. It's the thin plate spline with a tension of 1 in the box's shorter side, solved within the hull of the stops' colors. Where the plain sheet would leave the hull, points are added that push it back in, which Points the solve added shows. It's then a formula, summed at every pixel. The settings, but how it's drawn, are for the other models and don't change it. The sheet before it's held, under Visualize, shows what they're holding in. Weights move where the sheet is read, as in the thin plate spline, always to a place in the box, so its colors stay mixes of the stops'.",
+        pros: ["Never overshoots: every color is a mix of the stops'", "Smooth at the stops, with no peaks", "A stop added in the color already there changes next to nothing", "Has no edges to choose, and stops can go outside the box", "Said in one sentence, whatever solves it"],
+        cons: ["The most to solve: rounds of finding where the sheet has to be held", "Up to 90 or so terms to sum at a pixel for the presets, and more for more stops, where the thin plate spline has one for each stop", "Held only inside the box, so in a bigger box the same stops' gradient shifts a little", "Held at places on a grid, so it's within the hull to a tolerance", "Weights aren't part of the sentence, but a step after it"],
         source: "Duchon's thin plate splines (1977) and Franke's splines in tension (1985), with the bounds added as in shape-constrained smoothing.",
         spec: "A spec would give the sentence, the tension, and how close to it an engine has to come. How it's solved would be up to the engine.",
     },
     standin: {
         note: "Each point's color is the mix of the stops that best stands in for something at that point. A stop is a poor stand-in if it's far away, and two that are near each other mostly say the same thing, so a stop behind another adds little and two together count as about one. The mix is then drawn part of the way to a weighted average's, which rounds it off. It's a small problem at each pixel, with one answer, that no other pixel has a part in. A stop's weight pulls the mix toward it: a heavy stop spreads until it meets the others, and they keep their places. Settings has how much of the average it takes and how distance counts. With more than 16 stops it's drawn from the grid.",
         pros: ["Never overshoots: every color is a mix of the stops'", "Nothing to solve ahead of drawing, and each pixel is on its own", "Of the averages here, the nearest to the bounded spline", "Any weight works, over or under 0, and gently", "Doesn't depend on the box, or on how big the stops are drawn"],
-        cons: ["Level at every stop, so a stop put on a slope makes a small flat there", "A stop added in the color already there changes the gradient around it", "The slowest at a pixel: a few rounds of a small solve, more with more stops", "Three numbers were chosen by measuring how near it comes to the bounded spline"],
+        cons: ["Creased at a stop on the side that faces another, and level on the side that doesn't, so a stop put on a slope shows", "A stop added in the color already there changes the gradient around it", "The slowest at a pixel: a few rounds of a small solve, more with more stops", "Three numbers were chosen by measuring how near it comes to the bounded spline"],
         source: "Made here, from three known parts: kriging with weights kept from going under 0, maximum-entropy approximants, and the energy distance between a point and a set of samples.",
         spec: "A spec would give what's made least, its three numbers, and how close an engine has to come. Nothing depends on a grid, and engines could solve it as they like.",
     },
     bounded: {
-        note: "Each stop has a share of every point: all of its own, none of the other stops', never less than none, and all of them adding up to 1. Of all the shares like that, these bend the least together, as stiff sheets do. The color is the stops' colors mixed by the shares. The shares don't depend on the colors, so changing a color or a weight is only another mix. Moving a stop solves them again, from where they were, a few milliseconds at a time: the gradient settles as you watch. A stop's weight multiplies its share, twice as much for each 1. It takes the series' settings, its tension and discs too, but at most 32 cosines each way. Solve again, slowly, under Visualize, shows it settling.",
+        note: "Each stop has a share of every point: all of its own, none of the other stops', never less than none, and all of them adding up to 1. Of all the shares like that, these bend the least together, as stiff sheets do. The color is the stops' colors mixed by the shares. The shares don't depend on the colors, so changing a color or a weight is only another mix. Moving a stop solves them again, from where they were, a few milliseconds at a time: the gradient settles as you watch. Stops closer together than its waves can tell apart are held to a mix of their colors, and each one's own is put back around it. A stop's weight multiplies its share, twice as much for each 1. It takes the series' settings, its tension and discs too, but at most 32 cosines each way. Solve again, slowly, under Visualize, shows it settling.",
         pros: ["Never overshoots: every color is a mix of the stops'", "The smoothest of those here with a share for each stop", "Colors and weights change without a solve", "Drawing is a sum of small tables"],
         cons: ["A solve over the whole box, with a sheet for each stop, whenever a stop moves", "Level at every stop, so a stop put on a slope makes a small flat there", "Weights past about 4 make hard edges", "Depends on the box, whose edges are mirrors"],
         source: "Jacobson, Baran, Popović and Sorkine, “Bounded Biharmonic Weights for Real-Time Deformation” (2011), whose weights move the parts of a drawing with its handles. Here they mix colors.",
@@ -3667,24 +3777,24 @@ const MODEL_ABOUT = {
 
 const VIEW_NOTES = {
     territory: "For the models that mix the stops' colors by shares over 0: each point in the color of the stop with the largest share, fainter the smaller that is, with a dark line where two are nearly even. With no weights the lines are close to half way between stops. Change a stop's weight to see how each model takes it: in the weighted and shadowed averages a heavy stop runs over the others and leaves them as islands, in the balanced average it spreads until it meets them, and in the bounded biharmonic it grows out to where the others' shares begin. The other boxes show their gradients.",
-    unheld: "The bounded spline's sheet before anything holds it within the stops' colors: the thin plate spline with a tension of 1. The dark dots are where points are then added, each pushing straight back in, and they gather where this goes past the stops. Compare it with The gradient. The other boxes show their gradients.",
+    unheld: "The bounded spline's sheet before anything holds it within the stops' colors: the thin plate spline with a tension of 1. Points the solve added shows where points are then added, each pushing straight back in: they gather where this goes past the stops. Compare it with The gradient. The other boxes show their gradients.",
     gradient: "The gradient each model draws from the same stops.",
-    holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The thin plate spline, the biharmonic series and the weighted average have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box, and with Stops hold set to A disc, the points of its ring as well, which its box shows as dots. With each stop's tension its own, a disc is 5% of the way to the stop's nearest stop, and with its spread up to 40%. Set Grid to 128 to see the texels.",
-    gamut: "Hatching marks where the colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The thin plate spline keeps its slope past the stops, across the whole plane, so it goes furthest. The biharmonic model does the same but ends at the box. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to, and the weighted average is an average of the stops' colors themselves. In oklab, a mix of two colors inside sRGB can also fall outside it, in any model.",
-    isolines: "Lines of equal lightness, every 0.025 of Oklab L. The thin plate spline's and the biharmonic model's bend smoothly through and around the stops, since their slopes are continuous; the spline's run on past the box as they are, and the biharmonic model's turn to meet a mirrored edge squarely. The harmonic model's ring each stop tightly and kink around it. The averages' and the bounded biharmonic's ring each stop too, since they're level there, and nowhere go past the lightest or darkest stop.",
-    influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's, the averages' and the bounded biharmonic's stay between 0 and 1. The bounded spline's is its sheet's before it's held, since how it's held depends on the colors. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. The thin plate spline's grows without limit away from the stops.",
-    difference: "White where two models agree, purple where they differ, darkest at a difference of 0.15 in Oklab (ΔE OK) or more. Each box shows its difference from the first other box shown. To see how near the grid comes to the series, show only the biharmonic series and the biharmonic grid, with Edges set to Mirrored and Stops hold to One texel: Numbers says how far apart they are at most.",
-    level: "The grid models solve on a pyramid of grids, each half the size of the one above it. The coarsest is solved outright, and each finer level starts from the one below, scaled up, so it only has to fix the detail. This shows one level's texels as they are, unfiltered, with the texels the stops hold marked. Level 0 is the finest, the one that's drawn. The thin plate spline, the biharmonic series and the weighted average have nothing to solve, so each of their levels is the formula at that level's texels.",
+    holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, with a radius of at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The other models have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box, and with Stops hold set to A disc, for the spline, the series and the bounded biharmonic, the points of its ring as well, which its box shows as dots. With each stop's tension its own, a disc is 5% of the way to the stop's nearest stop, and with its spread up to 40%. Set Grid to 128 to see the texels.",
+    gamut: "Hatching marks where the colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The thin plate spline keeps its slope past the stops, across the whole plane, so it goes furthest. The biharmonic model's goes past them too, but ends at the box, and unless its edges are Natural or Free it has to come level at them, or at a bigger box's, so it goes less far. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to, and the averages, the bounded spline and the bounded biharmonic are mixes of the stops' colors themselves. In oklab, a mix of two colors inside sRGB can also fall outside it, in any model.",
+    isolines: "Lines of equal lightness, every 0.025 of Oklab L. The thin plate spline's and the biharmonic model's bend smoothly through and around the stops, since their slopes are continuous; the spline's run on past the box as they are, and the biharmonic model's turn to meet a mirrored edge squarely. The harmonic model's ring each stop tightly and kink around it. The averages', the bounded spline's and the bounded biharmonic's go nowhere past the lightest or darkest stop. They ring each stop too where the model is level there, as most are: the weighted average is creased with a power of 1, the shadowed average when it falls away by 1 / distance, and the balanced average on the side of a stop that faces another.",
+    influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's, the averages' and the bounded biharmonic's stay between 0 and 1. The bounded spline's is its sheet's before it's held, since how it's held depends on the colors. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. The thin plate spline's grows without limit away from the stops, or with tension levels off. With Past the stops set to one of the Solved within choices, the spline's and the series' are the ones before that. 3D shows it as a surface: the shape the sheet or the membrane takes with the selected stop held at 1 and the others at 0.",
+    difference: "White where two models agree, purple where they differ, darkest at a difference of 0.15 in Oklab (ΔE OK) or more. The colors compared are the ones that can be shown, clipped to sRGB, so two models that are both far past it can look alike here. Each box shows its difference from the first other box shown. To see how near the grid comes to the series, show only the biharmonic series and the biharmonic grid, with Edges set to Mirrored and Grid stop size to One texel: Numbers says how far apart they are at most.",
+    level: "The grid models solve on a pyramid of grids, each half the size of the one above it. The coarsest is solved by itself, outright for the biharmonic and by relaxing it until it settles for the harmonic, and each finer level starts from the one below, scaled up, so it only has to fix the detail. This shows one level's texels as they are, unfiltered, with the texels the stops hold marked. Level 0 is the finest, the one that's drawn. The other models have nothing to solve on a grid, so each of their levels is the formula at that level's texels.",
     plane: "The thin plate spline is f(p) = a + b·x + c·y + Σ wᵢ·U(|p − pᵢ|) for each component. The weights wᵢ and a, b and c are solved together, so f has each stop's color at the stop. This shows only the linear part, a + b·x + c·y: the tilt the stops' terms are added to, which on its own reaches few of the stops' colors. The other boxes show their gradients.",
-    term: "The thin plate spline's linear part plus only the selected stop's term, wᵢ·U(r). Where the weight is positive the term lowers that component near the stop and raises it far away, and where it's negative, the other way. It changes sign at r = 1, the dashed circle, since U(1) = 0. The other boxes show their gradients.",
-    basis: "U(r) = r²·log r is the shape a thin plate takes when it's pushed at one point. Every stop's term is this shape, centered on the stop and scaled by its weights. It's 0 at the stop and at r = 1, the dashed circle, dips below 0 in between, in blue, and grows past r = 1, in orange. r is in the spline's own units, in which the farthest stop is 1 from the stops' center. The other boxes show their gradients.",
+    term: "The thin plate spline's linear part plus only the selected stop's term, wᵢ·U(r). With no tension, where the weight is positive the term lowers that component near the stop and raises it far away, and where it's negative, the other way. It changes sign at r = 1, the dashed circle, since U(1) = 0. With tension U is never under 0, so a positive weight raises the component everywhere but at the stop. The other boxes show their gradients.",
+    basis: "U(r) = r²·log r is the shape a thin plate takes when it's pushed at one point. Every stop's term is this shape, centered on the stop and scaled by its weights. It's 0 at the stop and at r = 1, the dashed circle, dips below 0 in between, in blue, and grows past r = 1, in orange. With tension it's another shape: 0 at the stop and nowhere under it, rising more and more slowly, and scaled here to be 1 at r = 1. r is in the spline's own units, in which the farthest stop is 1 from the stops' center. The other boxes show their gradients.",
     table: "The biharmonic series' gradient is a table of numbers: for each m and n, how much there is of the cosine with m half waves across the box and n down it, cos(m·π·x)·cos(n·π·y), in each of the color's components. This shows the table in place of the gradient, m across and n down from the top left. The darker a cell, the more of its cosine: black is the most there is of any, and each shade lighter is a tenth as much, down to a millionth. The top left cell is the constant, in the color it is: the gradient's average. The rest fall away fast, as one over the fourth power of how many waves they have, which is why a small table is enough. Click a cell to choose its cosine for One cosine. The other boxes show their gradients.",
     partial: "The biharmonic series' gradient from only the first few cosines of its table each way, by the slider. 1 is the constant alone, the gradient's average color, and each one more adds finer waves. The broad shape is there by 4 or 8; the rest only sharpen the bends at the stops, which is where what's cut off shows. Play runs through them. The other boxes show their gradients.",
     wave: "One cosine of the table alone: cos(m·π·x)·cos(n·π·y), with m half waves across the box and n down it, orange where it's above 0 and blue below. Every one of them meets each edge of the box flat, as a mirror there would have it, so any sum of them does too. Choose which with m and n, or by clicking a cell of the table. The other boxes show their gradients.",
     pull: "The shape the sheet takes in the mirrored box when it's pulled at the selected stop and held back evenly everywhere else: the stop's G, scaled so that where it's furthest from 0 it's 1 or −1, orange above 0 and blue below. It's every cosine at once, each as much as it has at the stop, divided by its λ². The broadest waves get by far the most, so it's a broad tilt or bowl across the whole box and not a peak at the stop: the bend at the stop itself, which is the thin plate spline's U(r) = r²·log r, is too slight to see beside it. With tension the broad waves get less, and it draws in toward a peak at the stop. It averages 0 over the box, since the constant is kept apart. The gradient is the constant plus each stop's weights times its G, and it's only together that they come to each stop's color. The other boxes show their gradients.",
     seriesTerm: "The biharmonic series' constant plus only the selected stop's term, its weights times its G. The constant is the gradient's average color; each stop's term pushes the color toward or away from its own around it, and the weights add up to 0, so the terms together leave the average alone. The other boxes show their gradients.",
     mirror: "The box's edges are mirrors, so the series doesn't end at them: past each edge is the box again, reflected, on and on across the plane. This draws the series over three boxes each way, the box itself in the middle. Each stop is a swatch where it is and a ring at each of its reflections. It's why the gradient meets each edge flat, and why a stop outside the box counts as if it were where its reflection is inside. With Stops outside set to The box grows, the series' box is bigger than the box, which is outlined inside it, and the mirrors are at the bigger box's edges. The other boxes show their gradients.",
-    relaxation: "The harmonic model's finest grid, started from the stops' average color and relaxed without the pyramid: each step moves every texel toward the average of its four neighbors. The colors creep out from the stops a texel or two a step, so a fine grid would take hundreds of thousands of steps to settle. That's why the solve starts coarse. The other boxes show their gradients.",
+    relaxation: "The harmonic model's finest grid, started from the stops' average color and relaxed without the pyramid: each step moves every texel toward the average of its four neighbors. A color moves out at most a texel a step, and more slowly the further it's gone: twice as far takes about four times the steps, so a fine grid would take hundreds of thousands to settle. That's why the solve starts coarse. Weights aren't in it: they take a second solve. The other boxes show their gradients.",
 };
 
 // MARK: - Overlay
@@ -3833,21 +3943,21 @@ function drawRings(ctx, toPixels, { origin, places }) {
     });
 }
 
-// The same for the spline.
-function drawSplineRings(ctx, toPixels, model) {
+// The same for the spline, or with `added`, the points added to keep it within the stops' colors.
+function drawSplineRings(ctx, toPixels, model, added = false) {
     const spline = currentSpline(model);
     const [sx, sy] = spline.boxScale;
     spline.centers.forEach(([x, y], i) => {
-        if (!spline.rings[i])
+        if (!spline.rings[i] || !!spline.held?.[i] !== added)
             return;
         const at = toPixels([(x * spline.scale + spline.origin[0]) / sx, (y * spline.scale + spline.origin[1]) / sy]);
         // A ring's point is light, and a point added to keep the spline within the stops' colors dark.
         ctx.beginPath();
         ctx.arc(...at, 1.5, 0, 2 * Math.PI);
-        ctx.fillStyle = spline.held?.[i] ? "#000" : "#fff";
+        ctx.fillStyle = added ? "#000" : "#fff";
         ctx.fill();
         ctx.lineWidth = 0.75;
-        ctx.strokeStyle = spline.held?.[i] ? "#fff" : "#000";
+        ctx.strokeStyle = added ? "#fff" : "#000";
         ctx.stroke();
     });
 }
@@ -3940,6 +4050,9 @@ function drawMirrors(ctx, size) {
 const takesDiscs = model => model === "series" || model === "spline" || model === "bounded";
 const hasSpread = view => view.model === "biharmonic" || view.model === "harmonic" || (takesDiscs(view.model) && state.seriesStops === "disc");
 
+// Whether a later stop is in a stop's place, and is the one the averages use there.
+const isReplaced = i => state.stops.some((other, j) => j > i && other.p[0] === state.stops[i].p[0] && other.p[1] === state.stops[i].p[1]);
+
 // The point whose mix is shown: the last one the pointer was over in any box. It's the page's own, not the link's.
 let mixAt = [0.5, 0.5];
 
@@ -3957,6 +4070,8 @@ function drawMix(view, ctx, toPixels) {
             const angle = 2 * Math.PI * (d + 0.5) / turns, x = Math.cos(angle), y = Math.sin(angle);
             let nearest = 0, stop = -1;
             state.stops.forEach((other, i) => {
+                if (isReplaced(i))
+                    return;
                 const offset = [(other.p[0] - mixAt[0]) * sx, (other.p[1] - mixAt[1]) * sy];
                 const near = (offset[0] * x + offset[1] * y) / Math.max(offset[0] ** 2 + offset[1] ** 2, 1e-12) * stopPull(other);
                 if (near > nearest)
@@ -4017,7 +4132,7 @@ function drawMixShares(view, ctx, toPixels) {
 // The shares of the average the balanced average's mix is drawn to, at a point.
 function drawnTo(p) {
     const [sx, sy] = boxScale();
-    const near = state.stops.map(stop => stopPull(stop) / Math.max(Math.hypot((stop.p[0] - p[0]) * sx, (stop.p[1] - p[1]) * sy), 1e-6)), most = Math.max(...near);
+    const near = state.stops.map((stop, i) => isReplaced(i) ? 0 : stopPull(stop) / Math.max(Math.hypot((stop.p[0] - p[0]) * sx, (stop.p[1] - p[1]) * sy), 1e-6)), most = Math.max(...near);
     const shares = near.map(v => (v / most) ** STAND_IN_POWER), total = shares.reduce((a, b) => a + b, 0);
     return shares.map(v => v / total);
 }
@@ -4043,8 +4158,6 @@ function drawOverlay(view) {
     drawSplineParts(view, ctx, size);
     if (state.mix)
         drawMix(view, ctx, toPixels);
-    if (!state.showStops)
-        return;
     // Where a point of the model's sheet shows, which weights shift, some of them out of the box.
     const shift = weightShift(view.model), onSheet = p => toPixels(unshifted(shift, p));
     const inBox = draw => {
@@ -4057,6 +4170,10 @@ function drawOverlay(view) {
         draw();
         ctx.restore();
     };
+    if (state.addedPoints && isSpline(view.model))
+        inBox(() => drawSplineRings(ctx, onSheet, view.model, true));
+    if (!state.showStops)
+        return;
     if (view.model === "series" || view.model === "bounded") {
         drawReflections(ctx, toPixels);
         inBox(() => drawRings(ctx, onSheet, view.model === "bounded" ? boundedPlaces() : seriesPlaces()));
@@ -4145,12 +4262,12 @@ function colorAt(p) {
         return "#7f7f7f";
     const spline = state.models.find(isSpline);
     if (spline) {
-        const { rgb, alpha } = appearance(splineColor(currentSpline(spline), shifted(weightShift(spline), p)), state.space);
+        const { rgb, alpha } = appearance(keptColor(splineColor(currentSpline(spline), shifted(weightShift(spline), p)), spline), state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
     }
     if (state.models.includes("series")) {
-        const { rgb, alpha } = appearance(seriesColorAt(shifted(weightShift("series"), p)), state.space);
+        const { rgb, alpha } = appearance(keptColor(seriesColorAt(shifted(weightShift("series"), p)), "series"), state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
     }
@@ -4183,6 +4300,9 @@ function addStop(p) {
 function deleteStop(index) {
     state.stops.splice(index, 1);
     selection = null;
+    // A drag knows its stop by its index, which is another's now.
+    if (drag?.kind !== "section")
+        drag = null;
 }
 
 for (const view of views) {
@@ -4284,6 +4404,118 @@ for (const view of views) {
 
 // MARK: - Controls
 
+// What each choice of Past the stops does, which its help says for the one chosen.
+const LIMIT_HELP = {
+    none: "Nothing is done: the colors are clipped or gamut mapped to draw them.",
+    clamp: "Each of the color's components, in the space it's interpolated in, is held to the range of the stops' own, which leaves a level patch with a crease around it. A color inside the range isn't changed. It isn't part of the model: it's what a rule on top of it would do.",
+    ease: "As Clamped, but each component bends as it nears the end of its range so that it gets there level, with no crease. What's near the end is moved toward it, over at most a quarter of the range and never as far as the next stop's component, so every stop keeps its color. It isn't part of the model: it's what a rule on top of it would do.",
+    within: "The stops' range is part of the problem: the sheet is the one that bends least among those that never leave it. It lies level where it meets the range and leaves it smoothly, a stop added where the gradient already has its color changes next to nothing, and two stops brought together become one. The spline is its own sum with points added, each holding it at an end of the range: Points the solve added shows them. The series has no formula for it: it takes hundreds of steps, and its box is drawn again as it settles.",
+    hull: "As Solved within, but the spline's color is kept within the convex hull of the stops' colors, where every color is a mix of the stops', and not each component within its range, which is a box with corners no stop is near. Two stops then make a gradient between two colors and nothing else, a color with alpha stays under its alpha, and it doesn't matter which axes the space has. The series is still kept within component by component.",
+};
+
+// Why a box shows no shares with How the point under the pointer is mixed on, or nothing if it shows them.
+function noSharesNote(model) {
+    if (model === "biharmonic" || model === "harmonic")
+        return "No shares to show: the grid solves for the colors, not for each stop's share of them.";
+    if (model === "definition")
+        return "No shares to show: how much each stop counts depends on the stops' colors.";
+    return (model === "spline" || model === "series") && state.limit !== "none" ? "No shares to show while Past the stops is set." : "";
+}
+
+// A setting whose help is too long for a tooltip has an info button that shows it under the setting, and only its
+// first sentence as its tooltip. Edges' starts with one of its choices, so it has a tooltip of its own.
+const LONGEST_TOOLTIP = 250;
+$("edges").closest(".row").title += " Free: both at once, the bigger grid with nothing holding the surface at its sides, as Finch et al. have it. It takes in stops outside the box. The biharmonic series' edges are always mirrors: with Open or Free its box is the bigger one, and with Natural it's as with Mirrored.";
+function infoButton(controls, label) {
+    const button = document.createElement("button");
+    button.className = "info";
+    button.title = label;
+    for (const [name, value] of [["aria-label", label], ["aria-controls", controls], ["aria-expanded", "false"]])
+        button.setAttribute(name, value);
+    return button;
+}
+for (const row of document.querySelectorAll("aside .row[title]")) {
+    if (row.title.length < LONGEST_TOOLTIP && !("help" in row.dataset))
+        continue;
+    const control = row.querySelector("select, input"), help = document.createElement("div"), note = document.createElement("p");
+    help.id = `${control.id}Help`;
+    help.className = "help";
+    help.hidden = true;
+    note.className = "note";
+    note.textContent = row.title;
+    // Which models it's for goes with the help: beside the setting there isn't room for both.
+    const models = row.querySelector(".note");
+    if (models) {
+        models.textContent = `For: ${models.textContent}.`;
+        help.append(models);
+    }
+    help.append(note);
+    row.title = control.id === "edges" ? "What happens at the box's sides." : /^.*?\.(?=\s|$)/.exec(row.title)[0];
+    row.append(infoButton(help.id, `About ${row.querySelector("label").textContent.trim()}`));
+    row.after(help);
+}
+
+// Under each box, its model's name, with its note behind an info button, and the line that says why it shows no shares.
+for (const view of views) {
+    const caption = view.figure.querySelector("figcaption"), note = caption.querySelector(".note");
+    note.id = `${view.model}Caption`;
+    note.hidden = true;
+    note.before(infoButton(note.id, `About the ${caption.querySelector("b").textContent}`));
+    view.mixNote = document.createElement("p");
+    view.mixNote.className = "note mixNote";
+    view.mixNote.hidden = true;
+    caption.after(view.mixNote);
+}
+
+// The boxes a setting changes, by its control, which are outlined while the pointer is over the setting or the
+// keyboard is in it. A formula's box only has a use for the grid when it's drawn from it.
+const usesGrid = model => model === "biharmonic" || model === "harmonic";
+const drawnFromGrid = model => usesGrid(model) || !views.find(view => view.model === model).renderer?.gradient?.perPixel;
+const hasBox = model => model === "series" || model === "bounded";
+const SETTING_MODELS = {
+    splineDrawing: model => !usesGrid(model),
+    cosines: hasBox,
+    limit: model => model === "spline" || model === "series",
+    seriesStops: model => takesDiscs(model),
+    tension: model => takesDiscs(model),
+    tensionIn: model => takesDiscs(model),
+    outside: hasBox,
+    power: model => model === "average",
+    ...Object.fromEntries(Object.entries(MIX_OPTIONS).map(([name, option]) => [name, model => model === option.model])),
+    resolution: drawnFromGrid,
+    editing: drawnFromGrid,
+    edges: model => usesGrid(model) || hasBox(model),
+    stopSize: usesGrid,
+};
+const settingRows = new Map(Object.entries(SETTING_MODELS).map(([id, uses]) => [$(id).closest(".row"), uses]));
+let pointedSetting = null, focusedSetting = null;
+function updateAffected() {
+    const row = [pointedSetting, focusedSetting].find(row => row && !row.hidden), uses = settingRows.get(row);
+    for (const view of views)
+        view.figure.classList.toggle("affected", !!uses && uses(view.model));
+}
+for (const row of settingRows.keys()) {
+    row.addEventListener("pointerenter", event => {
+        if (event.pointerType === "touch")
+            return;
+        pointedSetting = row;
+        updateAffected();
+    });
+    row.addEventListener("pointerleave", () => {
+        if (pointedSetting === row)
+            pointedSetting = null;
+        updateAffected();
+    });
+    row.addEventListener("focusin", event => {
+        focusedSetting = event.target.matches(":focus-visible") ? row : null;
+        updateAffected();
+    });
+    row.addEventListener("focusout", () => {
+        focusedSetting = null;
+        updateAffected();
+    });
+}
+
 function updateControls() {
     updateCommonControls();
     $("showStops").checked = state.showStops;
@@ -4301,7 +4533,16 @@ function updateControls() {
     const boxed = state.models.includes("series") || state.models.includes("bounded"), grids = state.models.includes("biharmonic") || state.models.includes("harmonic");
     $("gridHeading").hidden = $("stopSizeRow").hidden = !grids;
     $("edges").closest(".row").hidden = !grids && !boxed;
+    $("addedPoints").checked = state.addedPoints;
+    $("addedPointsRow").hidden = !state.models.includes("definition") && !(state.models.includes("spline") && splineWithin());
+    $("pushes").checked = state.pushes;
+    $("pushesRow").hidden = !state.sheet || !state.models.some(model => isSpline(model) || model === "series");
     $("mix").checked = state.mix;
+    for (const view of views) {
+        const text = state.mix && state.stops.length && !seriesShows(view) ? noSharesNote(view.model) : "";
+        view.mixNote.textContent = text;
+        view.mixNote.hidden = !text;
+    }
     $("mixRow").hidden = !state.models.some(model => model === "spline" || model === "series" || mixesByShares(model));
     $("settleRow").hidden = !state.models.includes("bounded");
     // A field says so when none of the models shown uses it.
@@ -4309,6 +4550,7 @@ function updateControls() {
     $("cosines").value = String(state.cosines);
     $("cosinesRow").hidden = !boxed;
     $("limit").value = state.limit;
+    $("limitHelp").lastElementChild.textContent = LIMIT_HELP[state.limit];
     $("limitRow").hidden = !state.models.includes("spline") && !state.models.includes("series");
     $("outside").value = state.outside;
     $("outsideRow").hidden = !boxed;
@@ -4350,6 +4592,7 @@ function updateControls() {
             ? `Each stop's tension is ${state.tension} over the distance to its nearest stop, the one the dotted line joins it to, so its circle is ${(100 / state.tension).toPrecision(2)}% of the way there. Bring two stops together and both circles shrink with them: the pair then colors less and less of the box, and the other stops' colors fill in.`
             : "With one tension every stop's circle is the same size, however near its neighbors are.");
     updateStopList();
+    updateAffected();
 
     const selected = selection !== null ? state.stops[selection] : null;
     $("stopFields").disabled = !selected;
@@ -4543,11 +4786,20 @@ $("normalization").addEventListener("change", () => {
     state.normalization = $("normalization").checked;
     changed();
 });
+$("addedPoints").addEventListener("change", () => {
+    state.addedPoints = $("addedPoints").checked;
+    changed();
+});
+// It goes with 3D's own.
+$("sheetRow").after($("pushesRow"));
+$("pushes").addEventListener("change", () => {
+    state.pushes = $("pushes").checked;
+    changed();
+});
 $("reach").addEventListener("change", () => {
     state.reach = $("reach").checked;
     changed();
 });
-$("edges").closest(".row").title += " Free: both at once, the bigger grid with nothing holding the surface at its sides, as Finch et al. have it. It takes in stops outside the box. The biharmonic series' edges are always mirrors: with Open or Free its box is the bigger one, and with Natural it's as with Mirrored.";
 $("stopSize").addEventListener("change", () => {
     state.stopSize = $("stopSize").value;
     changed();
@@ -4590,10 +4842,11 @@ __COMMON_CONTROLS__
 //   freeform-gradient( <color-interpolation-method>? , <freeform-color-stop># )
 //   <freeform-color-stop> = <color> <position> [ / <number> ]?
 //
-// With another model first, a made-up one, in which the series is biharmonic, with its tension if it has any, and
-// its spreads if its stops hold discs:
+// With another model first, or settings WebKit's doesn't have, a made-up one, in which the series is biharmonic, with
+// its tension if it has any, what's done past the stops, whether its box grows, and its spreads if its stops hold discs:
 //
-//   freeform-gradient( [ [ spline | biharmonic ] [ tension <number> [ stops | nearest ]? ]? | harmonic | average | shadowed | bounded-spline | balanced | bounded ] in <space> , <stop># )
+//   freeform-gradient( [ [ spline | biharmonic ] <sheet>? | harmonic | average | shadowed | bounded-spline | balanced | bounded <sheet>? ] in <space> , <stop># )
+//   <sheet> = [ tension <number> [ stops | nearest ]? ]? [ clamped | eased | within | within-hull ]? grow?
 //   <stop> = <color> <position> [ spread <percentage> ]? [ / <number> ]?
 
 const number = v => String(Math.round(v * 100) / 100 || 0);
@@ -4633,12 +4886,15 @@ function stopText(stop, withSpread, withWeight) {
 // The model is the one shown, or the first of several: the spline, unless it's hidden.
 function cssText() {
     const model = state.models[0];
-    if (model === "spline" && !state.tension && state.seriesStops !== "disc")
+    if (model === "spline" && !state.tension && state.seriesStops !== "disc" && state.limit === "none")
         return splineCSS();
     // The series is the biharmonic model, and it and the averages have nothing for a spread to do.
     const grid = model === "biharmonic" || model === "harmonic" || (takesDiscs(model) && state.seriesStops === "disc");
     // The series' tension is made up too: a number after the model.
-    const name = ({ series: "biharmonic", definition: "bounded-spline", standin: "balanced" }[model] ?? model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "");
+    const name = ({ series: "biharmonic", definition: "bounded-spline", standin: "balanced" }[model] ?? model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "")
+        // The series is solved within the stops' colors component by component either way.
+        + (model === "spline" || model === "series" ? { none: "", clamp: " clamped", ease: " eased", within: " within", hull: model === "spline" ? " within-hull" : " within" }[state.limit] : "")
+        + ((model === "series" || model === "bounded") && state.outside === "grow" ? " grow" : "");
     return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid, true))].join(",\n    ")});`;
 }
 
@@ -4647,6 +4903,139 @@ function cssText() {
 SCALAR_VIEWS.basis = "spline";
 SCALAR_VIEWS.pull = "series";
 SCALAR_VIEWS.wave = "series";
+EXTRA.pictureShown = view => state.view === "territory" && mixesByShares(view.model);
+EXTRA.scalarName = () => ({ influence: "share", basis: "U(r)", pull: "pull", wave: "cosine" })[state.view];
+// The series' own numbers are stored with what's below 0 quartered: see seriesGridShader.
+EXTRA.scalarValue = v => (state.view === "pull" || state.view === "wave") && v < 0 ? 4 * v : v;
+
+// How hard a sheet is pushed at each point that holds it, in one component: the load f in ∆²u − τ²∆u = f, with lengths
+// in the box's shorter side. It's up where it's over 0. For the thin plate spline ∆²U is 8π at the stop and 0 around
+// it, and in tension ∆²U − τ²∆U is −2πτ², so the load is that times the stop's weight; the series' G is a load of 1 over
+// the box's area. A stop's ring counts with it, and the points added to hold a sheet come after, for no stop. Null for
+// a sheet with no such list: the grids', and the series' when it's solved within.
+function pushesOf(model, component) {
+    if (!state.stops.length || showsPart(model))
+        return null;
+    const each = state.stops.map(({ p }) => ({ p, push: 0, added: false }));
+    if (isSpline(model)) {
+        const spline = model === "definition" && state.view === "unheld" ? fitSpline(stopColors(), false, true) : currentSpline(model);
+        const shift = weightShift(model), [sx, sy] = spline.boxScale;
+        spline.centers.forEach(([x, y, ...weight], i) => {
+            const push = weight[component] * (spline.tension ? -2 * Math.PI * spline.tensions[i] ** 2 : 8 * Math.PI) / spline.scale ** 2;
+            if (spline.stops[i] >= 0)
+                each[spline.stops[i]].push += push;
+            else
+                each.push({ p: unshifted(shift, [(x * spline.scale + spline.origin[0]) / sx, (y * spline.scale + spline.origin[1]) / sy]), push, added: true });
+        });
+        return each;
+    }
+    if (model !== "series" || solvesWithin())
+        return null;
+    const { series } = currentSeries();
+    series.weights.forEach((weight, i) => each[series.stops[i]].push += weight[component] * series.size[0] * series.size[1]);
+    return each;
+}
+
+// In 3D: a pin at each stop up to its own color's height, which the sheet passes through if it holds the stop, and for
+// the sheets an arrow for how hard they're pushed there, up or down. Pushes run from about 1 to thousands of the
+// component's range, so an arrow is PUSH_DOUBLED pixels longer each time its push doubles.
+const PUSH_DOUBLED = 5.5;
+EXTRA.sheetMarks = ({ view, ctx, project, scalar, component, range: [low, high], heightAt, ink }) => {
+    const items = [], inBox = ([x, y]) => x >= 0 && x <= 1 && y >= 0 && y <= 1;
+    // The views of one number that isn't a share have nothing for a stop to be the height of.
+    if (scalar && state.view !== "influence")
+        return items;
+    const colors = stopColors();
+    const heightOf = i => scalar ? (i === selection ? 1 : 0) : (straightComponent(colors[i], component, state.space) - low) / (high - low);
+    if (state.showStops) {
+        state.stops.forEach((stop, i) => {
+            if (!inBox(stop.p))
+                return;
+            const top = heightOf(i), parts = 12;
+            for (let k = 0; k < parts; ++k) {
+                const [from, to] = [project(...stop.p, top * k / parts), project(...stop.p, top * (k + 1) / parts)];
+                items.push({ depth: (from[2] + to[2]) / 2, draw: () => {
+                    ctx.beginPath();
+                    ctx.moveTo(from[0], from[1]);
+                    ctx.lineTo(to[0], to[1]);
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = `rgba(${ink}, 0.7)`;
+                    ctx.stroke();
+                } });
+            }
+            const [x, y, depth] = project(...stop.p, top);
+            items.push({ depth: depth + 0.03, draw: () => {
+                ctx.beginPath();
+                ctx.arc(x, y, 4, 0, 2 * Math.PI);
+                ctx.fillStyle = swatchColor(stop.color);
+                ctx.fill();
+                strokeTwice(ctx, () => ctx.arc(x, y, 4, 0, 2 * Math.PI));
+            } });
+        });
+    }
+    if (!state.pushes || scalar)
+        return items;
+    (pushesOf(view.model, component) ?? []).forEach(({ p, push, added }, i) => {
+        const size = Math.abs(push) / (high - low), length = PUSH_DOUBLED * Math.log2(1 + size);
+        if (!inBox(p) || length < 3 || (added && !state.addedPoints))
+            return;
+        // Pushed up, it starts at the sheet, and pushed down it ends there, so either way it's over the sheet.
+        const [x, y, depth] = project(...p, added ? heightAt(p) : heightOf(i)), gap = added ? 1 : 6, head = Math.min(6, length * 0.6);
+        const tip = push > 0 ? y - gap - length : y - gap, tail = push > 0 ? y - gap : y - gap - length, back = push > 0 ? head : -head;
+        items.push({ depth: depth + 0.05, draw: () => {
+            for (const [style, width] of [["rgba(255, 255, 255, 0.85)", added ? 3 : 5], [push > 0 ? "#e8710a" : "#1a73e8", added ? 1.25 : 2.5]]) {
+                ctx.strokeStyle = style;
+                ctx.lineWidth = width;
+                ctx.lineCap = "round";
+                ctx.beginPath();
+                ctx.moveTo(x, tail);
+                ctx.lineTo(x, tip);
+                ctx.moveTo(x - head * 0.6, tip + back);
+                ctx.lineTo(x, tip);
+                ctx.lineTo(x + head * 0.6, tip + back);
+                ctx.stroke();
+                ctx.lineCap = "butt";
+            }
+        } });
+    });
+    return items;
+};
+
+// What drawing a box takes, on the CPU and on the GPU.
+function workText(view) {
+    const { model, renderer } = view, count = state.stops.length;
+    if (!count || !renderer.gradient)
+        return "";
+    const levels = renderer.levels, texels = levels.reduce((sum, level) => sum + level.width * level.height, 0);
+    const some = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+    if (usesGrid(model)) {
+        const passes = renderer.dispatches ?? 0;
+        return `The CPU solves nothing. The GPU ${state.view === "relaxation" && model === "harmonic" ? "relaxes the finest grid" : `solves ${some(levels.length, "grid")}, ${some(texels, "texel")} in all`}, in ${some(passes, "compute pass", "compute passes")}, each over a whole grid or part of one, whenever a stop or a color changes. A pixel then only looks the color up.`;
+    }
+    const where = renderer.gradient.perPixel ? "each pixel" : "each texel of the grid, which is scaled up to the box";
+    if (isSpline(model)) {
+        const spline = currentSpline(model), terms = spline.centers.length;
+        const linear = spline.tension || terms < 2 ? 1 : spline.line ? 2 : 3;
+        const solve = spline.within?.added
+            ? `The CPU solves for the stops, looks for where the sheet has to be held, and solves again, ${some(spline.within.rounds, "round")} of it: ${some(terms + linear, "equation")} at the end`
+            : `The CPU solves ${some(terms + linear, "equation")} once, for all the color's components together`;
+        return `${solve}, whenever a stop or a color changes. The GPU adds up ${some(terms, "term")}, each with a ${spline.tension ? "Bessel function" : "logarithm"}, and the linear part at ${where}.`;
+    }
+    if (model === "series") {
+        const { series } = currentSeries(), cosines = state.cosines;
+        return `The CPU solves ${some(series.places.length + 1, "equation")} for the stops' weights and makes a table of ${cosines} × ${cosines} cosines from them`
+            + `${solvesWithin() && within ? `, then takes ${some(within.steps, "step")} over a ${within.N} × ${within.N} grid to keep it within` : ""}, whenever a stop or a color changes. The GPU adds up each column's cosines across first, since every pixel in the column shares them, which leaves ${cosines} products at ${where}, not ${(cosines * cosines).toLocaleString()}.`;
+    }
+    if (model === "bounded") {
+        const { N, steps, groups } = boundedShares();
+        return `The CPU solves ${some(count, "sheet")} together, ${some(steps, "step")} so far over a ${N} × ${N} grid, when a stop moves, and nothing when a color or a weight changes. The GPU adds up ${N * groups} products at ${where}, ${N} for every four stops, then mixes the ${some(count, "color")}.`;
+    }
+    if (model === "standin")
+        return `The CPU solves nothing. The GPU solves a problem of its own at ${where}: up to ${STAND_IN_ROUNDS} rounds, each solving for the stops that still have a share there, of ${count}.`;
+    if (model === "shadowed")
+        return `The CPU solves nothing. The GPU looks in ${state.shadowDirections} directions at ${where}, and weighs up ${some(count, "stop")} in each: ${(state.shadowDirections * count).toLocaleString()} in all.`;
+    return `The CPU solves nothing. The GPU weighs up ${some(count, "stop")} by distance at ${where}.`;
+}
 
 // The spline's and the series' own views need their boxes, and those of one stop a selected stop.
 EXTRA.viewAvailable = name => {
@@ -4723,12 +5112,12 @@ function coefficientsText(spline) {
 // What the series is made of: its table's size and how far cutting it off there leaves it from the stops' colors,
 // then the constant and each stop's weights, a column for each component.
 function seriesText() {
-    const { series, table } = currentSeries();
+    const { series, table, kept } = currentSeries();
     const cosines = state.cosines, cut = state.view === "partial" ? Math.min(state.cut, cosines) : cosines;
     const colors = stopColors();
     let off = 0;
     series.places.forEach(([x, y], i) => {
-        const color = tableColor(table, cosines, cut, [x / series.size[0], y / series.size[1]]);
+        const at = [x / series.size[0], y / series.size[1]], color = withinColor(tableColor(table, cosines, cut, at), cut === cosines ? kept : null, at);
         color.forEach((value, k) => off = Math.max(off, Math.abs(value - colors[series.stops[i]][k])));
     });
     const labels = sheetHeights(state.space).map(height => height.short);
@@ -4780,6 +5169,10 @@ function fromSeriesText(readout) {
 }
 
 EXTRA.numbers = (view, readout) => {
+    const work = readout.level === 0 ? workText(view) : "";
+    return moreNumbers(view, readout) + (work && `\n\nThe work: ${work}`);
+};
+function moreNumbers(view, readout) {
     if (readout.level !== 0 || (state.view === "basis" && view.model === "spline") || (SCALAR_VIEWS[state.view] === "series" && view.model === "series"))
         return "";
     if (readout.past === undefined) {
@@ -4805,19 +5198,19 @@ EXTRA.numbers = (view, readout) => {
         text += ` ${count} share${count === 1 ? "" : "s"}, each a table of ${N} by ${N} cosines: ${steps} steps since a stop last moved, ${settled ? (steps >= BOUNDED_MOST_STEPS ? "and stopped there" : "and settled") : `still settling, by ${apart.toFixed(4)}`}.`;
     }
     if (view.model === "series" && solvesWithin() && within)
-        text += ` Solved within the stops' colors, component by component, at ${within.N} by ${within.N} samples: ${within.steps} steps, ${within.settled ? (within.steps >= WITHIN_MOST_STEPS ? "and stopped there" : "and settled") : `still settling, its two copies ${within.apart.toFixed(4)} apart`}. Between samples the table can be a little past them.`;
+        text += ` Solved within the stops' colors, component by component, at ${within.N} by ${within.N} samples: ${within.steps} steps, ${within.settled ? (within.steps >= WITHIN_MOST_STEPS ? "and stopped there" : "and settled") : `still settling, its two copies ${within.apart.toFixed(4)} apart`}. Between samples the table can be a little past them, and is clamped there.${within.kept.near.length ? " Stops closer together than the table's waves can tell apart are held to a mix of their colors, and each one's own is put back around it." : ""}`;
     if (view.model === "definition" && state.view === "unheld") {
-        text += " Before it's held: the added points, the dark dots, aren't in it yet.";
+        text += " Before it's held: the added points aren't in it yet.";
     } else if (isSpline(view.model) && currentSpline(view.model).within?.hull) {
         const { added, rounds, finished, hull } = currentSpline(view.model).within;
         const shape = hull.dimension === 1 ? "a line between two colors" : hull.dimension === 2 ? `a polygon of ${hull.faces} edges` : `${hull.faces} faces`;
         text += added
-            ? ` Solved within the hull of the stops' colors, ${shape}: every color is a mix of the stops'. ${added} added point${added === 1 ? "" : "s"}, the dark dots, hold${added === 1 ? "s" : ""} it there${hull.holds > added ? `, ${hull.holds - added} at more than one face` : ""}, each pushing straight in from the face it's at, in all the components at once. Found in ${rounds} round${rounds === 1 ? "" : "s"}${finished ? "" : ", and stopped there"}. It's within to ${WITHIN_SPLINE_TOLERANCE} of each component's range at the places looked at, a grid of ${WITHIN_SPLINE_GRID} to the box's shorter side, and can be a little more outside between them.`
+            ? ` Solved within the hull of the stops' colors, ${shape}: every color is a mix of the stops'. ${added} added point${added === 1 ? "" : "s"} hold${added === 1 ? "s" : ""} it there${hull.holds > added ? `, ${hull.holds - added} at more than one face` : ""}, each pushing straight in from the face it's at, in all the components at once. Found in ${rounds} round${rounds === 1 ? "" : "s"}${finished ? "" : ", and stopped there"}. It's within to ${WITHIN_SPLINE_TOLERANCE} of each component's range at the places looked at, a grid of ${WITHIN_SPLINE_GRID} to the box's shorter side, and can be a little more outside between them.`
             : ` Solved within the hull of the stops' colors, ${shape}, which it was within already: no point is added.`;
     } else if (view.model === "spline" && splineWithin() && currentSpline().within) {
         const { added, most, rounds, finished } = currentSpline().within;
         text += added
-            ? ` Solved within the stops' colors, component by component, by ${added} added point${added === 1 ? "" : "s"}, the dark dots, ${most} at most for one component: each holds the spline at an end of the stops' range where it would have gone past. Found in ${rounds} round${rounds === 1 ? "" : "s"}${finished ? "" : ", and stopped there"}. It's within to ${WITHIN_SPLINE_TOLERANCE} of the range at the places looked at, a grid of ${WITHIN_SPLINE_GRID} to the box's shorter side, and can be a little more past between them.`
+            ? ` Solved within the stops' colors, component by component, by ${added} added point${added === 1 ? "" : "s"}, ${most} at most for one component: each holds the spline at an end of the stops' range where it would have gone past. Found in ${rounds} round${rounds === 1 ? "" : "s"}${finished ? "" : ", and stopped there"}. It's within to ${WITHIN_SPLINE_TOLERANCE} of the range at the places looked at, a grid of ${WITHIN_SPLINE_GRID} to the box's shorter side, and can be a little more past between them.`
             : " Solved within the stops' colors, which it was within already: no point is added.";
     }
     if (view.model === "spline" && state.stops.length)
@@ -4830,7 +5223,7 @@ EXTRA.numbers = (view, readout) => {
     if (view.model === "biharmonic")
         text += fromSeriesText(readout);
     return text;
-};
+}
 
 // Each stop's share of the spline's color anywhere: the spline fit to 1 at that stop and 0 at the others, four stops
 // to a fit. The shares add up to 1.
@@ -4884,9 +5277,12 @@ function shareTables() {
 }
 
 // How much of each stop's color a box has at a point, for the models whose color is the stops' colors times shares that
-// don't depend on them: null for the bounded spline, whose do, and for the grids, which aren't formulas.
+// don't depend on them: null for the bounded spline, whose do, as the spline's and the series' do when they're kept to
+// the stops' colors, and for the grids, which aren't formulas.
 function sharesAt(model, p) {
     const count = state.stops.length;
+    if ((model === "spline" || model === "series") && state.limit !== "none")
+        return null;
     if (model === "bounded")
         return boundedSharesAt(p);
     const at = shifted(weightShift(model), p);
