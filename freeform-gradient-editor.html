@@ -414,6 +414,10 @@ input.percent { width: 64px; }
 aside .row + .help { margin: 0 0 10px; }
 aside .row[hidden] + .help { display: none; }
 .view .numbers { white-space: pre-wrap; tab-size: 7; }
+/* How the color at the point under the pointer comes about, under its box. */
+.workings { margin-top: 8px; }
+.workings canvas { display: block; width: 100%; }
+.workings canvas[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -928,6 +932,7 @@ aside .row[hidden] + .help { display: none; }
                     <optgroup label="Thin plate spline">
                         <option value="plane">The linear part</option>
                         <option value="term">The linear part and the selected stop's term</option>
+                        <option value="terms">Adding up the stops' terms</option>
                         <option value="basis">U(r) around the selected stop</option>
                     </optgroup>
                     <optgroup label="Averages and bounded biharmonic">
@@ -935,6 +940,7 @@ aside .row[hidden] + .help { display: none; }
                     </optgroup>
                     <optgroup label="Bounded spline">
                         <option value="unheld">The sheet before it's held</option>
+                        <option value="rounds">Its rounds, one at a time</option>
                     </optgroup>
                 </select>
                 <button class="info" aria-controls="viewNotes" title="About this view" aria-label="About this view" aria-expanded="false"></button>
@@ -967,11 +973,26 @@ aside .row[hidden] + .help { display: none; }
             <div id="addedPointsRow" class="row" title="Where points are added to hold the sheet within the stops' colors, as dark dots: in the bounded spline's box, and the thin plate spline's when it's solved within.">
                 <label><input type="checkbox" id="addedPoints"> Points the solve added</label>
             </div>
-            <div id="mixRow" class="row" title="For the models that give each stop a share of a point's color: a line from the point under the pointer to each stop, as thick as its share. Orange adds the stop's color and blue takes some away, which only the spline and the series do; with Past the stops set, neither has shares to show. In the shadowed average's box, the shape around the point is what it sees: in each direction the stop that hides the rest, out to half way there. In the balanced average's, the numbers in brackets are the shares of the average its mix is drawn to.">
+            <div id="mixRow" class="row" title="For the models that give each stop a share of a point's color: a line from the point under the pointer to each stop, as thick as its share. Orange adds the stop's color and blue takes some away, which only the spline and the series do; with Past the stops set, neither has shares to show. In the shadowed average's box, the shape around the point is what it sees: in each direction the stop that hides the rest, out to half way there. In the balanced average's, the numbers in brackets are the shares of the average its mix is drawn to, blue dashes join stops that push each other apart, and what's under the box shows how it all balances.">
                 <label><input type="checkbox" id="mix"> How the point under the pointer is mixed</label>
             </div>
             <div id="pushesRow" class="row" title="An arrow at each stop for how hard the sheet is pushed there to go through the stop's color: orange up, blue down, a little longer each time the push doubles. Drag two unlike stops together and they push harder. With Points the solve added on, theirs too.">
                 <label><input type="checkbox" id="pushes"> How hard each stop pushes the sheet</label>
+            </div>
+            <div id="ruleRow" class="row" title="For the two grids: the texel under the pointer and the ones its color is made from, how much of each, and how far the solve is from making the rule true there.">
+                <label><input type="checkbox" id="rule"> The grid's rule at the texel under the pointer</label>
+            </div>
+            <div id="termsRow" class="row" title="How many stops' terms are added to the linear part, in the stops' order.">
+                <label for="terms">Stops</label>
+                <input id="terms" type="range" min="0" max="8" step="1">
+                <output id="termsValue"></output>
+                <button id="playTerms" class="small">Play</button>
+            </div>
+            <div id="roundRow" class="row" title="Which round of the bounded spline's solve.">
+                <label for="round">Round</label>
+                <input id="round" type="range" min="1" max="8" step="1">
+                <output id="roundValue"></output>
+                <button id="playRound" class="small">Play</button>
             </div>
             <div id="settleRow" class="row" title="Starts the bounded biharmonic's shares again, from every stop having the same share everywhere, and takes the solve's steps slowly enough to watch.">
                 <button id="settle" class="small">Solve again, slowly</button>
@@ -5281,7 +5302,8 @@ const SCALAR_VIEWS = {};
 // viewAvailable(name), for its own views; numbers(view, readout), more text
 // under a box; sample(view, p), more lines for the color under the pointer; pictureShown(view), whether a box draws
 // gradientData(model, "picture") over its gradient; scalarName() and scalarValue(v), what a view of one number calls it
-// and the number a stored one stands for; sheetMarks(), what else to draw in 3D.
+// and the number a stored one stands for; sheetMarks(), what else to draw in 3D;
+// readsBack(), whether it needs the solves read back; drawPanel(view), which draws what it has of its own under a box.
 const EXTRA = {};
 
 // MARK: - State
@@ -5687,6 +5709,9 @@ function acceptsState(data) {
     data.reach = !!data.reach;
     data.addedPoints = !!data.addedPoints;
     data.pushes = data.pushes !== false;
+    data.rule = !!data.rule;
+    data.terms = Number.isInteger(data.terms) ? Math.max(data.terms, 0) : 1;
+    data.round = Number.isInteger(data.round) ? clamp(data.round, 1, WITHIN_SPLINE_ROUNDS) : 1;
     if (!LIMITS.includes(data.limit))
         data.limit = "none";
     if (!SERIES_STOPS.includes(data.seriesStops))
@@ -5722,6 +5747,9 @@ function presetState(index) {
         reach: state?.reach ?? false,
         addedPoints: state?.addedPoints ?? false,
         pushes: state?.pushes ?? true,
+        rule: state?.rule ?? false,
+        terms: state?.terms ?? 1,
+        round: state?.round ?? 1,
         limit: state?.limit ?? "none",
         seriesStops: state?.seriesStops ?? "point",
         tension: state?.tension ?? 0,
@@ -6096,7 +6124,7 @@ function solveLinear(matrix, values, size) {
 // `colors` are the stops' as the renderer takes them: premultiplied, a polar space's hues moved to within half a turn
 // of their mean. Positions are in units of the box's shorter side, then moved by -origin and divided by scale, so
 // the stops' centroid is at 0 and the farthest stop at a distance of 1.
-function fitSpline(colors, within = false, defined = false) {
+function fitSpline(colors, within = false, defined = false, rounds = undefined) {
     const [sx, sy] = boxScale();
     // Where stops share a position, the last one is used.
     const points = [];
@@ -6200,7 +6228,7 @@ function fitSpline(colors, within = false, defined = false) {
     // range it was past, or for `within` of "hull" at the face of the colors' hull it was past. They come after the stops' own, for no stop, and are marked as a ring's points are.
     let held = null;
     if (within && own.length > 1) {
-        held = (within === "hull" ? heldInHull : heldPoints)(points, terms, term, tension, [-origin[0] / scale, -origin[1] / scale, (sx - origin[0]) / scale, (sy - origin[1]) / scale], 1 / (WITHIN_SPLINE_GRID * scale));
+        held = (within === "hull" ? heldInHull : heldPoints)(points, terms, term, tension, [-origin[0] / scale, -origin[1] / scale, (sx - origin[0]) / scale, (sy - origin[1]) / scale], 1 / (WITHIN_SPLINE_GRID * scale), rounds);
         if (held) {
             for (const position of held.positions)
                 points.push({ position, color: null, stop: -1, ring: true, held: true, tension });
@@ -6222,7 +6250,7 @@ function fitSpline(colors, within = false, defined = false) {
     return {
         boxScale: [sx, sy], origin, scale, tension, polynomial, centers: points.map((point, i) => [...point.position, ...solution[i]]),
         stops: points.map(point => point.stop), rings: points.map(point => point.ring), tensions: points.map(point => point.tension), line: terms.length === 2 ? terms[1].slice(1) : null,
-        held: points.map(point => !!point.held), within: held ? { added: held.positions.length, most: Math.max(...held.each), rounds: held.rounds, finished: held.finished, hull: held.hull ?? null } : null,
+        held: points.map(point => !!point.held), within: held ? { added: held.positions.length, most: Math.max(...held.each), rounds: held.rounds, finished: held.finished, hull: held.hull ?? null, ...(rounds ? { next: held.next, gone: held.gone } : {}) } : null,
     };
 }
 
@@ -6547,7 +6575,10 @@ function colorHull(colors) {
 // The components are each divided by their range first, so the tolerance means in each what it does in heldPoints().
 // The hull is the same hull either way. Returns what heldPoints() does, and `hull`: its faces, its dimension, and
 // how many holds there are. Null if the spline's system can't be solved or the colors are all one.
-function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
+//
+// `most` stops it after that many rounds, to show them: it then also has the places it would hold next, and those it
+// would let go.
+function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing, most = WITHIN_SPLINE_ROUNDS) {
     const { places, around, taken, nx, ny } = lookedAt(points, [x0, y0, x1, y1], spacing);
     const all = places.length, fixed = points.length, size = fixed + terms.length;
     const ranges = [0, 1, 2, 3].map(k => {
@@ -6714,7 +6745,7 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
         });
         return added;
     };
-    for (; round < WITHIN_SPLINE_ROUNDS && !done; ++round) {
+    for (; round < most && !done; ++round) {
         const keys = [...holds], pushes = pushesFor(keys);
         if (!pushes) {
             finished = false;
@@ -6791,8 +6822,10 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
         }
     }
     const scaled = row => row.map((v, k) => v * ranges[k]);
+    const before = new Set(solved.keys), placesOf = keys => [...new Set(keys.map(key => Math.floor(key / F)))].map(c => places[c]);
     return {
         positions: order.map(c => places[c]), solution: [...own.slice(0, fixed), ...added.values(), ...own.slice(fixed)].map(scaled),
+        next: placesOf([...holds].filter(key => !before.has(key))), gone: placesOf([...before].filter(key => !holds.has(key))),
         each: [solved.keys.length], rounds: round, finished, hull: { faces: F, dimension, holds: solved.keys.length },
     };
 }
@@ -6813,14 +6846,38 @@ function currentSpline(model = "spline") {
     return fittedSpline.spline;
 }
 
-// The part of a spline the chosen view shows: all of it, its linear part, or its linear part and the selected stop's
-// term.
+// How many rounds the bounded spline's solve takes, and the one Its rounds, one at a time shows. The first is the sheet
+// with nothing holding it in.
+const definitionRounds = () => currentSpline("definition").within?.rounds ?? 1;
+const shownRound = () => Math.min(state.round, definitionRounds());
+
+// The bounded spline as the chosen view has it: solved, before it's held, or after the first few rounds.
+let fittedRounds = null;
+function viewDefinition() {
+    const whole = currentSpline("definition");
+    if (state.view === "unheld")
+        return fitSpline(stopColors(), false, true);
+    if (state.view !== "rounds" || shownRound() >= definitionRounds())
+        return whole;
+    if (fittedRounds?.whole !== whole)
+        fittedRounds = { whole, rounds: new Map() };
+    if (!fittedRounds.rounds.has(shownRound()))
+        fittedRounds.rounds.set(shownRound(), fitSpline(stopColors(), "hull", true, shownRound()));
+    return fittedRounds.rounds.get(shownRound());
+}
+
+// How many of the stops' terms Adding up the stops' terms adds.
+const shownTerms = () => Math.min(state.terms, state.stops.length);
+
+// The part of a spline the chosen view shows: all of it, its linear part, that and the selected stop's term, or that
+// and the first few stops' terms. The points added to hold it come with the last stop's.
 function viewSpline(spline) {
-    if (state.view !== "plane" && state.view !== "term")
+    const terms = state.view === "terms";
+    if ((state.view !== "plane" && state.view !== "term" && !terms) || (terms && shownTerms() === state.stops.length))
         return spline;
-    const own = spline.centers.map((_, i) => i).filter(i => state.view === "term" && spline.stops[i] === selection);
+    const own = spline.centers.map((_, i) => i).filter(i => terms ? spline.stops[i] >= 0 && spline.stops[i] < shownTerms() : state.view === "term" && spline.stops[i] === selection);
     return {
-        ...spline, centers: own.map(i => spline.centers[i]), stops: own.map(() => selection), rings: own.map((_, i) => i > 0),
+        ...spline, centers: own.map(i => spline.centers[i]), stops: own.map(i => spline.stops[i]), rings: own.map(i => spline.rings[i]),
         tensions: own.map(i => spline.tensions[i]), held: own.map(() => false),
     };
 }
@@ -8864,7 +8921,7 @@ function rendererSpline(colors, scalar, model) {
         return state.view === "basis" ? basisSpline(spline) : spline;
     }
     if (model === "definition")
-        return state.view === "unheld" ? fitSpline(colors, false, true) : currentSpline(model);
+        return viewDefinition();
     return viewSpline(currentSpline());
 }
 
@@ -8938,7 +8995,7 @@ function seriesPart(x, y, width, height) {
 
 // The views that show a part of the spline or of the series in place of the whole gradient, and whose box each is in.
 // The other models' boxes show their gradients.
-const PART_VIEWS = { plane: "spline", term: "spline", partial: "series", seriesTerm: "series" };
+const PART_VIEWS = { plane: "spline", term: "spline", terms: "spline", partial: "series", seriesTerm: "series" };
 const showsPart = model => PART_VIEWS[state.view] === model;
 
 // Whether the series' box shows something of its own in place of the gradient: its table, or the box among its
@@ -9679,7 +9736,7 @@ function encodeRelaxation(renderer, encoder, steps) {
 
 // Reads back what each box shows, when something under the boxes needs it and it's changed since it was last read.
 function requestReadbacks() {
-    if (!device || gpuError || !(state.crossSection || state.sheet || state.numbers || state.sample))
+    if (!device || gpuError || !(state.crossSection || state.sheet || state.numbers || state.sample || EXTRA.readsBack?.()))
         return;
     for (const view of views) {
         if (view.figure.hidden)
@@ -9885,6 +9942,7 @@ function drawPanels() {
             drawSheet(view);
         if (state.numbers)
             view.numbers.textContent = numbersText(view);
+        EXTRA.drawPanel?.(view);
     }
 }
 
@@ -10415,6 +10473,8 @@ const MODEL_ABOUT = {
 
 const VIEW_NOTES = {
     territory: "For the models that mix the stops' colors by shares over 0: each point in the color of the stop with the largest share, fainter the smaller that is, with a dark line where two are nearly even. With no weights the lines are close to half way between stops. Change a stop's weight to see how each model takes it: in the weighted and shadowed averages a heavy stop runs over the others and leaves them as islands, in the balanced average it spreads until it meets them, and in the bounded biharmonic it grows out to where the others' shares begin. The other boxes show their gradients.",
+    terms: "The thin plate spline built up a stop at a time: the linear part alone at 0, then each stop's term, wᵢ·U(r), added in the stops' order. Until the last is in, the sum can be far from every stop, since the weights were solved together, for all of them at once. With it each stop has its color. In 3D the pins show how far there is to go. With Solved within, the points the solve added come with the last stop. The other boxes show their gradients.",
+    rounds: "How the bounded spline is solved. Round 1 is the sheet through the stops with nothing holding it in. The solve looks for the places where it's furthest past a mix of the stops' colors, adds a point at each that pushes it back, and solves again, until nowhere is past. A black dot is a point holding the sheet in this round, bigger the harder it pushes. An orange dot is a place found past, held from the next round on. A blue dot is a point that would have to pull the sheet outward to hold it, which means it isn't needed, so it's let go. 3D shows the pushes as arrows. The other boxes show their gradients.",
     unheld: "The bounded spline's sheet before anything holds it within the stops' colors: the thin plate spline with a tension of 1. Points the solve added shows where points are then added, each pushing straight back in: they gather where this goes past the stops. Compare it with The gradient. The other boxes show their gradients.",
     gradient: "The gradient each model draws from the same stops.",
     holds: "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a stop holds a disc out to its spread, with a radius of at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in. The other models have each stop's point alone, marked by the texel it's in: for the series, where the box's mirrors show a stop that's outside the box, and with Stops hold set to A disc, for the spline, the series and the bounded biharmonic, the points of its ring as well, which its box shows as dots. With each stop's tension its own, a disc is 5% of the way to the stop's nearest stop, and with its spread up to 40%. Set Grid to 128 to see the texels.",
@@ -10581,6 +10641,27 @@ function drawRings(ctx, toPixels, { origin, places }) {
     });
 }
 
+// One round of the bounded spline's solve: the points holding it, by how hard they push, those it would hold next, in
+// orange, and those it would let go, in blue.
+function drawRound(ctx, toPixels) {
+    const spline = viewDefinition(), [sx, sy] = spline.boxScale;
+    const dot = ([x, y], radius, color) => {
+        ctx.beginPath();
+        ctx.arc(...toPixels([(x * spline.scale + spline.origin[0]) / sx, (y * spline.scale + spline.origin[1]) / sy]), radius, 0, 2 * Math.PI);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "#fff";
+        ctx.stroke();
+    };
+    const pushOf = ([, , ...weight]) => Math.hypot(...weight) * 2 * Math.PI * spline.tension ** 2 / spline.scale ** 2;
+    spline.centers.forEach((center, i) => spline.held?.[i] && dot(center, clamp(1 + 0.35 * Math.log2(1 + pushOf(center)), 1.5, 5), "#000"));
+    for (const place of spline.within?.next ?? [])
+        dot(place, 3, "#e8710a");
+    for (const place of spline.within?.gone ?? [])
+        dot(place, 3, "#1a73e8");
+}
+
 // The same for the spline, or with `added`, the points added to keep it within the stops' colors.
 function drawSplineRings(ctx, toPixels, model, added = false) {
     const spline = currentSpline(model);
@@ -10738,6 +10819,23 @@ function drawMix(view, ctx, toPixels) {
         });
         ctx.restore();
     }
+    // In the balanced average stops that are in the mix together push each other apart.
+    if (view.model === "standin") {
+        shares.forEach((share, i) => shares.slice(0, i).forEach((other, j) => {
+            if (share * other >= 0.01) {
+                ctx.beginPath();
+                ctx.moveTo(...toPixels(state.stops[i].p));
+                ctx.lineTo(...toPixels(state.stops[j].p));
+                ctx.setLineDash([4, 4]);
+                for (const [style, width] of [["rgba(255, 255, 255, 0.85)", 2], ["#1a73e8", 0]]) {
+                    ctx.strokeStyle = style;
+                    ctx.lineWidth = 1 + 16 * share * other + width;
+                    ctx.stroke();
+                }
+                ctx.setLineDash([]);
+            }
+        }));
+    }
     for (const [outline, extra] of [[true, 2], [false, 0]]) {
         shares.forEach((share, i) => {
             if (Math.abs(share) < 0.005)
@@ -10796,6 +10894,10 @@ function drawOverlay(view) {
     drawSplineParts(view, ctx, size);
     if (state.mix)
         drawMix(view, ctx, toPixels);
+    if (state.rule && usesGrid(view.model)) {
+        const [x, y] = toPixels(mixAt);
+        strokeTwice(ctx, () => ctx.rect(x - 5, y - 5, 10, 10));
+    }
     // Where a point of the model's sheet shows, which weights shift, some of them out of the box.
     const shift = weightShift(view.model), onSheet = p => toPixels(unshifted(shift, p));
     const inBox = draw => {
@@ -10808,7 +10910,9 @@ function drawOverlay(view) {
         draw();
         ctx.restore();
     };
-    if (state.addedPoints && isSpline(view.model))
+    if (state.view === "rounds" && view.model === "definition")
+        inBox(() => drawRound(ctx, onSheet));
+    else if (state.addedPoints && isSpline(view.model))
         inBox(() => drawSplineRings(ctx, onSheet, view.model, true));
     if (!state.showStops)
         return;
@@ -11103,6 +11207,10 @@ for (const view of views) {
     view.mixNote.className = "note mixNote";
     view.mixNote.hidden = true;
     caption.after(view.mixNote);
+    // Under that, how the color at the point under the pointer comes about, where that can be drawn.
+    view.workings = Object.assign(document.createElement("div"), { className: "workings", hidden: true });
+    view.workings.append(document.createElement("canvas"), Object.assign(document.createElement("p"), { className: "note" }));
+    view.mixNote.after(view.workings);
 }
 
 // The boxes a setting changes, by its control, which are outlined while the pointer is over the setting or the
@@ -11173,6 +11281,20 @@ function updateControls() {
     $("edges").closest(".row").hidden = !grids && !boxed;
     $("addedPoints").checked = state.addedPoints;
     $("addedPointsRow").hidden = !state.models.includes("definition") && !(state.models.includes("spline") && splineWithin());
+    $("rule").checked = state.rule;
+    $("ruleRow").hidden = !state.models.some(usesGrid);
+    $("termsRow").hidden = state.view !== "terms";
+    $("terms").max = String(state.stops.length);
+    $("terms").value = String(shownTerms());
+    $("termsValue").textContent = `${shownTerms()} of ${state.stops.length}`;
+    $("playTerms").textContent = termsPlayer.playing ? "Stop" : "Play";
+    $("roundRow").hidden = state.view !== "rounds";
+    if (state.view === "rounds") {
+        $("round").max = String(definitionRounds());
+        $("round").value = String(shownRound());
+        $("roundValue").textContent = `${shownRound()} of ${definitionRounds()}`;
+        $("playRound").textContent = roundPlayer.playing ? "Stop" : "Play";
+    }
     $("pushes").checked = state.pushes;
     $("pushesRow").hidden = !state.sheet || !state.models.some(model => isSpline(model) || model === "series");
     $("mix").checked = state.mix;
@@ -11337,7 +11459,7 @@ $("mix").addEventListener("change", () => {
 for (const view of views) {
     view.overlay.addEventListener("pointermove", event => {
         const rect = view.stage.getBoundingClientRect(), p = [(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height];
-        if (!state.mix || p.some(v => v < 0 || v > 1))
+        if (!(state.mix || state.rule) || p.some(v => v < 0 || v > 1))
             return;
         mixAt = p;
         scheduleRender();
@@ -11419,6 +11541,51 @@ $("playCut").addEventListener("click", () => {
     state.cut = 1;
     changed();
     cutPlaying.frame = requestAnimationFrame(tick);
+});
+// A slider that goes with a view, and the button that plays it: from `first`, one more every `every` milliseconds, up to
+// the slider's end.
+function player(id, view, first, every, last) {
+    const button = $(`play${id[0].toUpperCase()}${id.slice(1)}`), own = { playing: null };
+    const stop = () => {
+        cancelAnimationFrame(own.playing?.frame);
+        own.playing = null;
+    };
+    $(id).addEventListener("input", () => {
+        stop();
+        state[id] = Number($(id).value);
+        changed();
+    });
+    button.addEventListener("click", () => {
+        if (own.playing) {
+            stop();
+            updateControls();
+            return;
+        }
+        const start = performance.now();
+        const tick = now => {
+            const at = clamp(first + Math.floor((now - start) / every), first, last());
+            if (at !== state[id]) {
+                state[id] = at;
+                changed();
+            }
+            if (at >= last() || state.view !== view) {
+                stop();
+                updateControls();
+            } else
+                own.playing.frame = requestAnimationFrame(tick);
+        };
+        state[id] = first;
+        changed();
+        own.playing = { frame: requestAnimationFrame(tick) };
+    });
+    return own;
+}
+const termsPlayer = player("terms", "terms", 0, 700, () => state.stops.length);
+const roundPlayer = player("round", "rounds", 1, 400, definitionRounds);
+$("levelRow").before($("termsRow"), $("roundRow"));
+$("rule").addEventListener("change", () => {
+    state.rule = $("rule").checked;
+    changed();
 });
 $("normalization").addEventListener("change", () => {
     state.normalization = $("normalization").checked;
@@ -11994,11 +12161,11 @@ EXTRA.scalarValue = v => (state.view === "pull" || state.view === "wave") && v <
 // the box's area. A stop's ring counts with it, and the points added to hold a sheet come after, for no stop. Null for
 // a sheet with no such list: the grids', and the series' when it's solved within.
 function pushesOf(model, component) {
-    if (!state.stops.length || showsPart(model))
+    if (!state.stops.length || (showsPart(model) && state.view !== "terms"))
         return null;
     const each = state.stops.map(({ p }) => ({ p, push: 0, added: false }));
     if (isSpline(model)) {
-        const spline = model === "definition" && state.view === "unheld" ? fitSpline(stopColors(), false, true) : currentSpline(model);
+        const spline = model === "definition" ? viewDefinition() : viewSpline(currentSpline());
         const shift = weightShift(model), [sx, sy] = spline.boxScale;
         spline.centers.forEach(([x, y, ...weight], i) => {
             const push = weight[component] * (spline.tension ? -2 * Math.PI * spline.tensions[i] ** 2 : 8 * Math.PI) / spline.scale ** 2;
@@ -12057,7 +12224,7 @@ EXTRA.sheetMarks = ({ view, ctx, project, scalar, component, range: [low, high],
         return items;
     (pushesOf(view.model, component) ?? []).forEach(({ p, push, added }, i) => {
         const size = Math.abs(push) / (high - low), length = PUSH_DOUBLED * Math.log2(1 + size);
-        if (!inBox(p) || length < 3 || (added && !state.addedPoints))
+        if (!inBox(p) || length < 3 || (added && !state.addedPoints && state.view !== "rounds"))
             return;
         // Pushed up, it starts at the sheet, and pushed down it ends there, so either way it's over the sheet.
         const [x, y, depth] = project(...p, added ? heightAt(p) : heightOf(i)), gap = added ? 1 : 6, head = Math.min(6, length * 0.6);
@@ -12079,6 +12246,134 @@ EXTRA.sheetMarks = ({ view, ctx, project, scalar, component, range: [low, high],
         } });
     });
     return items;
+};
+
+// MARK: - Workings at the point under the pointer
+
+// What each grid makes a free texel of the texels around it: how much of each, by how many texels across and down it is.
+// For the harmonic, the average of its four neighbors, which is ∆u = 0. For the biharmonic, ∆²u = 0: that average
+// taken twice, solved for the texel.
+const GRID_RULES = { harmonic: [[[1, 0], 0.25]], biharmonic: [[[1, 0], 0.4], [[1, 1], -0.1], [[2, 0], -0.05]] };
+const ruleTexels = model => GRID_RULES[model].flatMap(([[a, b], share]) => (b ? [[a, b], [a, -b], [-a, b], [-a, -b]] : [[a, 0], [-a, 0], [0, a], [0, -a]]).map(([x, y]) => ({ x, y, share })));
+
+// The rule at a point of a grid's box, from what's read back: the texel, each it's made of, and what they come to.
+function ruleAt(view, p) {
+    const { readout, model } = view;
+    const [u, v] = inReadout(readout, p), { width, height, values } = readout;
+    const texel = [clamp(Math.floor(u * width), 0, width - 1), clamp(Math.floor(v * height), 0, height - 1)];
+    // The grid's edges are mirrors, half a texel out.
+    const mirrored = (at, size) => at < 0 ? -1 - at : at >= size ? 2 * size - 1 - at : at;
+    const colorOf = (x, y) => {
+        const [i, j] = [mirrored(texel[0] + x, width), mirrored(texel[1] + y, height)];
+        return Array.from(values.subarray((j * width + i) * 4, (j * width + i) * 4 + 4));
+    };
+    const around = ruleTexels(model).map(each => ({ ...each, color: colorOf(each.x, each.y), outside: texel[0] + each.x < 0 || texel[0] + each.x >= width || texel[1] + each.y < 0 || texel[1] + each.y >= height }));
+    return { texel, color: colorOf(0, 0), around, made: mixed(around.map(each => each.share), around.map(each => each.color)), held: readout.weights[texel[1] * width + texel[0]] };
+}
+
+const signed = v => `${v < 0 ? "−" : ""}${Math.abs(v)}`;
+
+function drawRule(view, canvas, note) {
+    const readout = view.readout;
+    const blocked = state.stops.some(stop => stop.weight) ? "With weights, what's drawn is made from the solve and isn't the solve itself, so the grid's rule can't be read from it."
+        : state.view === "level" && readout?.level ? "The rule is shown on the finest grid, level 0." : "";
+    canvas.hidden = !!blocked || !readout;
+    note.textContent = blocked || (readout ? "" : "Reading the solve…");
+    if (canvas.hidden)
+        return;
+    const { texel, color, around, made, held } = ruleAt(view, mixAt), cell = 30, reach = view.model === "harmonic" ? 1 : 2;
+    canvas.style.height = `${(2 * reach + 1) * cell + 2}px`;
+    const { ctx } = sizeCanvas(canvas);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (const { x, y, share, color: own, outside } of [{ x: 0, y: 0, share: null, color, outside: false }, ...around]) {
+        const [left, top] = [(x + reach) * cell + 1, (y + reach) * cell + 1], fill = appearance(own, readout.space);
+        ctx.fillStyle = cssColor(fill);
+        ctx.fillRect(left, top, cell, cell);
+        ctx.setLineDash(outside ? [3, 3] : []);
+        ctx.lineWidth = share === null ? 2.5 : 1;
+        ctx.strokeStyle = share === null ? ACCENT : "rgba(128, 128, 128, 0.8)";
+        ctx.strokeRect(left + 0.5, top + 0.5, cell - 1, cell - 1);
+        ctx.setLineDash([]);
+        ctx.fillStyle = fill.L > 0.6 || fill.alpha < 0.4 ? "#000" : "#fff";
+        ctx.fillText(share === null ? "= ?" : signed(share), left + cell / 2, top + cell / 2);
+    }
+    const height = sheetHeight(readout.space), k = Number(height.value.slice(1)), number = v => (Math.abs(v) < 0.00005 ? 0 : v).toFixed(4);
+    const natural = view.model === "biharmonic" && naturalEdges() && around.some(({ outside }) => outside);
+    note.textContent = `Texel ${texel[0]}, ${texel[1]}. ` + (held > 0
+        ? `A stop holds it${held < 0.999 ? `, ${Math.round(100 * held)}% firmly` : ""}, so it has the stop's color and not what its neighbors make it. They'd make its ${height.short} ${number(made[k])}, and it's ${number(color[k])}: the difference is what the stop is holding against.`
+        : natural ? "Beside a natural edge the rule is another one, without the texels that would be past the edge."
+        : `${view.model === "harmonic" ? "It has to be the average of its four neighbors" : "It has to be this much of each of the 12 texels around it, which is where the grid bends least"}. `
+            + `They make its ${height.short} ${number(made[k])}, and it's ${number(color[k])}: ${Math.abs(made[k] - color[k]) < 0.00005 ? "nothing" : number(made[k] - color[k])} left over.${around.some(({ outside }) => outside) ? " The dashed ones are past the edge, and mirror the ones inside." : ""} Every free texel has the same rule, and the solve is making them all true at once.`);
+}
+
+// What the balanced average weighs for each stop at a point. For the mix it chooses, each stop's three numbers come to
+// the same: how far it is, less how far it is from the rest of the mix, and what the average it's drawn to has to say.
+// They're the slope of what standInShares() makes least, in its units, the distance to the nearest stop.
+function balanceAt(p) {
+    const own = state.stops.map((_, i) => i).filter(i => !isReplaced(i));
+    const { boxScale: [sx, sy], options, centers, pulls } = averageCenters(stopColors(), "standin");
+    const shares = standInShares({ boxScale: [sx, sy], options, centers, pulls }, p);
+    const distances = centers.map(([x, y]) => Math.hypot(x - p[0] * sx, y - p[1] * sy)), near = Math.min(...distances);
+    if (near <= 1e-6 || centers.length < 2)
+        return null;
+    const { standReach, standBlend } = options, far = distances.map(v => v / near);
+    const blend = standBlend * far.reduce((sum, v) => sum + v ** -4, 0) ** (-standReach / 4);
+    const nearness = far.map((v, i) => STAND_IN_POWER * Math.log(pulls[i] / v)), top = Math.max(...nearness);
+    const all = Math.log(nearness.reduce((sum, v) => sum + Math.exp(v - top), 0)) + top;
+    return centers.map((a, i) => {
+        const distance = 2 * far[i] ** standReach;
+        const apart = -2 * centers.reduce((sum, b, j) => sum + shares[j] * (Math.hypot(a[0] - b[0], a[1] - b[1]) / near) ** standReach, 0);
+        const average = blend * (Math.log(Math.max(shares[i], 1e-300)) - nearness[i] + all);
+        return { stop: own[i], share: shares[i], distance, apart, average };
+    });
+}
+
+function drawBalance(view, canvas, note) {
+    const rows = state.stops.length > 1 ? balanceAt(mixAt) : null;
+    canvas.hidden = !rows;
+    note.textContent = rows ? "What each stop weighs here. Gray: how far it is from the point, which counts against it. Blue: how far it is from the others in the mix, which counts for it, so a stop beside another gets less. Orange: how the average it's drawn to pulls its share. The shares are the ones where every stop comes to the same line: moving any share from one stop to another would only make a worse stand-in." : "";
+    if (!rows)
+        return;
+    const row = 18;
+    canvas.style.height = `${rows.length * row + 4}px`;
+    const { ctx, width } = sizeCanvas(canvas), ink = isDark() ? "255, 255, 255" : "0, 0, 0";
+    // Where each row's three lengths start and end.
+    const ends = rows.map(({ distance, apart, average }) => [0, distance, distance + apart, distance + apart + average]);
+    const least = Math.min(...ends.flat()), most = Math.max(...ends.flat()), left = 56;
+    const x = v => left + (v - least) / (most - least) * (width - left - 6);
+    ctx.textBaseline = "middle";
+    rows.forEach(({ stop, share }, i) => {
+        const y = i * row + 2;
+        ctx.fillStyle = swatchColor(state.stops[stop].color);
+        ctx.fillRect(1, y + 2, 12, 12);
+        ctx.strokeStyle = `rgba(${ink}, 0.4)`;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(1.5, y + 2.5, 11, 11);
+        ctx.fillStyle = `rgba(${ink}, 0.8)`;
+        ctx.textAlign = "right";
+        ctx.fillText(`${Math.round(100 * share)}%`, left - 8, y + 8.5);
+        [`rgba(${ink}, 0.35)`, "#1a73e8", "#e8710a"].forEach((color, k) => {
+            const [from, to] = [x(ends[i][k]), x(ends[i][k + 1])];
+            ctx.fillStyle = color;
+            ctx.fillRect(Math.min(from, to), y + 1 + k * 5, Math.max(Math.abs(to - from), 1), 4);
+        });
+    });
+    // They're equal but for rounding: the stop with the most share has the line.
+    const at = x(ends[rows.reduce((best, { share }, i) => share > rows[best].share ? i : best, 0)][3]);
+    ctx.strokeStyle = `rgba(${ink}, 0.9)`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(at, 0);
+    ctx.lineTo(at, rows.length * row + 4);
+    ctx.stroke();
+}
+
+EXTRA.readsBack = () => state.rule && state.models.some(usesGrid);
+EXTRA.drawPanel = view => {
+    const draw = state.rule && usesGrid(view.model) && state.stops.length ? drawRule : state.mix && view.model === "standin" ? drawBalance : null;
+    view.workings.hidden = !draw;
+    draw?.(view, ...view.workings.children);
 };
 
 // What drawing a box takes, on the CPU and on the GPU.
@@ -12127,7 +12422,9 @@ EXTRA.viewAvailable = name => {
         return state.models.some(mixesByShares) && state.stops.length > 1;
     if (name === "unheld")
         return state.models.includes("definition");
-    if (name === "plane")
+    if (name === "rounds")
+        return state.models.includes("definition") && state.stops.length > 1;
+    if (name === "plane" || name === "terms")
         return state.models.includes("spline");
     if (name === "term" || name === "basis")
         return state.models.includes("spline") && influenceAvailable();
@@ -12281,6 +12578,10 @@ function moreNumbers(view, readout) {
         text += ` Solved within the stops' colors, component by component, at ${within.N} by ${within.N} samples: ${within.steps} steps, ${within.settled ? (within.steps >= WITHIN_MOST_STEPS ? "and stopped there" : "and settled") : `still settling, its two copies ${within.apart.toFixed(4)} apart`}. Between samples the table can be a little past them, and is clamped there.${within.kept.near.length ? " Stops closer together than the table's waves can tell apart are held to a mix of their colors, and each one's own is put back around it." : ""}`;
     if (view.model === "definition" && state.view === "unheld") {
         text += " Before it's held: the added points aren't in it yet.";
+    } else if (view.model === "definition" && state.view === "rounds" && shownRound() < definitionRounds()) {
+        const { added, next, gone } = viewDefinition().within ?? { added: 0, next: [], gone: [] }, some = (n, name) => `${n} ${name}${n === 1 ? "" : "s"}`;
+        text += ` Round ${shownRound()} of ${definitionRounds()}: ${added ? `${some(added, "point")} hold${added === 1 ? "s" : ""} it` : "nothing holds it yet"}. `
+            + (gone.length ? `${some(gone.length, "point")} would have to pull it outward, and ${gone.length === 1 ? "is" : "are"} let go.` : `${some(next.length, "place")} ${next.length === 1 ? "is" : "are"} found past the stops' colors, to hold in the next.`);
     } else if (isSpline(view.model) && currentSpline(view.model).within?.hull) {
         const { added, rounds, finished, hull } = currentSpline(view.model).within;
         const shape = hull.dimension === 1 ? "a line between two colors" : hull.dimension === 2 ? `a polygon of ${hull.faces} edges` : `${hull.faces} faces`;
@@ -12380,7 +12681,7 @@ function sharesAt(model, p) {
 }
 
 EXTRA.sample = (view, p) => {
-    if (state.stops.length < 2 || seriesShows(view) || (["plane", "term", "basis"].includes(state.view) && view.model === "spline")
+    if (state.stops.length < 2 || seriesShows(view) || (["plane", "term", "terms", "basis"].includes(state.view) && view.model === "spline")
         || (["partial", "wave", "pull", "seriesTerm"].includes(state.view) && view.model === "series"))
         return [];
     const shares = sharesAt(view.model, p);

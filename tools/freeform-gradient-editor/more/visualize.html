@@ -1,11 +1,26 @@
             <div id="addedPointsRow" class="row" title="Where points are added to hold the sheet within the stops' colors, as dark dots: in the bounded spline's box, and the thin plate spline's when it's solved within.">
                 <label><input type="checkbox" id="addedPoints"> Points the solve added</label>
             </div>
-            <div id="mixRow" class="row" title="For the models that give each stop a share of a point's color: a line from the point under the pointer to each stop, as thick as its share. Orange adds the stop's color and blue takes some away, which only the spline and the series do; with Past the stops set, neither has shares to show. In the shadowed average's box, the shape around the point is what it sees: in each direction the stop that hides the rest, out to half way there. In the balanced average's, the numbers in brackets are the shares of the average its mix is drawn to.">
+            <div id="mixRow" class="row" title="For the models that give each stop a share of a point's color: a line from the point under the pointer to each stop, as thick as its share. Orange adds the stop's color and blue takes some away, which only the spline and the series do; with Past the stops set, neither has shares to show. In the shadowed average's box, the shape around the point is what it sees: in each direction the stop that hides the rest, out to half way there. In the balanced average's, the numbers in brackets are the shares of the average its mix is drawn to, blue dashes join stops that push each other apart, and what's under the box shows how it all balances.">
                 <label><input type="checkbox" id="mix"> How the point under the pointer is mixed</label>
             </div>
             <div id="pushesRow" class="row" title="An arrow at each stop for how hard the sheet is pushed there to go through the stop's color: orange up, blue down, a little longer each time the push doubles. Drag two unlike stops together and they push harder. With Points the solve added on, theirs too.">
                 <label><input type="checkbox" id="pushes"> How hard each stop pushes the sheet</label>
+            </div>
+            <div id="ruleRow" class="row" title="For the two grids: the texel under the pointer and the ones its color is made from, how much of each, and how far the solve is from making the rule true there.">
+                <label><input type="checkbox" id="rule"> The grid's rule at the texel under the pointer</label>
+            </div>
+            <div id="termsRow" class="row" title="How many stops' terms are added to the linear part, in the stops' order.">
+                <label for="terms">Stops</label>
+                <input id="terms" type="range" min="0" max="8" step="1">
+                <output id="termsValue"></output>
+                <button id="playTerms" class="small">Play</button>
+            </div>
+            <div id="roundRow" class="row" title="Which round of the bounded spline's solve.">
+                <label for="round">Round</label>
+                <input id="round" type="range" min="1" max="8" step="1">
+                <output id="roundValue"></output>
+                <button id="playRound" class="small">Play</button>
             </div>
             <div id="settleRow" class="row" title="Starts the bounded biharmonic's shares again, from every stop having the same share everywhere, and takes the solve's steps slowly enough to watch.">
                 <button id="settle" class="small">Solve again, slowly</button>

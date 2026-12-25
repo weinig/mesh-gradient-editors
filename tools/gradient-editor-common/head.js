@@ -44,5 +44,6 @@ const SCALAR_VIEWS = {};
 // viewAvailable(name), for its own views; numbers(view, readout), more text
 // under a box; sample(view, p), more lines for the color under the pointer; pictureShown(view), whether a box draws
 // gradientData(model, "picture") over its gradient; scalarName() and scalarValue(v), what a view of one number calls it
-// and the number a stored one stands for; sheetMarks(), what else to draw in 3D.
+// and the number a stored one stands for; sheetMarks(), what else to draw in 3D;
+// readsBack(), whether it needs the solves read back; drawPanel(view), which draws what it has of its own under a box.
 const EXTRA = {};

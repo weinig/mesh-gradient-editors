@@ -15,3 +15,7 @@ input.percent { width: 64px; }
 aside .row + .help { margin: 0 0 10px; }
 aside .row[hidden] + .help { display: none; }
 .view .numbers { white-space: pre-wrap; tab-size: 7; }
+/* How the color at the point under the pointer comes about, under its box. */
+.workings { margin-top: 8px; }
+.workings canvas { display: block; width: 100%; }
+.workings canvas[hidden] { display: none; }

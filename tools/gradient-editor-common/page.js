@@ -689,7 +689,7 @@ function encodeRelaxation(renderer, encoder, steps) {
 
 // Reads back what each box shows, when something under the boxes needs it and it's changed since it was last read.
 function requestReadbacks() {
-    if (!device || gpuError || !(state.crossSection || state.sheet || state.numbers || state.sample))
+    if (!device || gpuError || !(state.crossSection || state.sheet || state.numbers || state.sample || EXTRA.readsBack?.()))
         return;
     for (const view of views) {
         if (view.figure.hidden)
@@ -895,6 +895,7 @@ function drawPanels() {
             drawSheet(view);
         if (state.numbers)
             view.numbers.textContent = numbersText(view);
+        EXTRA.drawPanel?.(view);
     }
 }
 
