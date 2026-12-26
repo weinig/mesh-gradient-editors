@@ -8,19 +8,161 @@
 // - `group`, for places on the same line: how far those are from each other says nothing about how far things are.
 // - `count`, how many stops it counts for in an average, if that isn't 1.
 //
+// - `turns`, `strength`, `without` and `reach`, along a curve with a color on each side: see Jumps.
+//
+// An editor also gives the stops themselves, with colorStops(), whether one is selected, with isChosen(i), and the curves
+// that have a color on each side, with heldJumps(), or null for none.
+//
 // The stops' colors, and each place's, as the renderer takes them.
-const stopColors = () => rendererColors(state.stops.map(stop => interpolationComponents(stop.color)));
+const stopColors = () => rendererColors(colorStops().map(stop => interpolationComponents(stop.color)));
 const heldColors = (colors = stopColors()) => heldPlaces().map(({ mix }, i) => mix ? mixed(mix.map(([, share]) => share), mix.map(([stop]) => colors[stop])) : colors[i]);
 
 // Each place's color with four of the stops, from `first`, a component each, and the others none: what a model makes of
 // those is those stops' shares.
-const heldUnits = first => heldColors(state.stops.map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0)));
+const heldUnits = first => sheetColors(colorStops().map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0)));
 
 // The stops a place's color is from, and the one it has most of.
 const mixOf = (place, places = heldPlaces()) => places[place].mix ?? [[place, 1]];
 const stopOf = place => mixOf(place).reduce((best, each) => each[1] > best[1] ? each : best)[0];
 // Whether two places are on the same line. `places` are passed where many are asked about.
 const isAlong = (a, b, places = heldPlaces()) => places[a].group !== undefined && places[a].group === places[b].group;
+
+// How many of the places are stops' own, which come first.
+const ownPlaces = () => heldJumps() ? 0 : colorStops().length;
+
+// MARK: - Jumps
+
+// A curve with a color on each side has a jump along it, which no sheet held at places can have: held to one color just
+// left of the curve and another just right of it, it swings far past both. So the jump is a term of its own, and the
+// sheet is what's left, which goes through the curve smoothly:
+//
+//     color(x) = sheet(x) + Σ (leftᵢ − rightᵢ) turnᵢ(x)
+//
+// turnᵢ(x) is the angle the curve takes up as seen from x, as a part of a whole turn, over 0 as seen from its left. It's
+// a half more on one side of the curve than right on it and a half less on the other, wherever along it, so it has all
+// of the jump. Everywhere else it's smooth, and harmonic: it adds no bending. Around an open curve's end it fades from
+// one side to the other, and a closed curve's is 1 inside and 0 outside, or 0 and −1. Each straight piece's is the angle
+// between the ways to its two ends.
+//
+// A blurred curve's is that a little off the curve everywhere, by about half the blur: a piece's is
+// h / f (atan(b / f) − atan(a / f)), with h how far x is from its line, a and b how far along its ends are, and
+// f = √(h² + blur²), where with no blur f is |h|.
+//
+// The sheet is held on the curve itself: to the middle of its two colors, less the turns there. The averages and the
+// bounded biharmonic have shares over 0, so for them it's a curve that has a share, and how that's divided between its
+// two sides is a half and the turn, less what the turn is right on the curve near there.
+//
+// heldJumps() has each curve as its `flat` pieces, [x0, y0, x1, y1] in units of the box's shorter side, its `blur`, the
+// stops that are its `left` and `right`, and its `strength`, 0 to 1. A place on a curve has its `turns`, one for each
+// curve, `without`, the mix of the other curves' colors there, which a weak curve's give way to, and `reach`, the way
+// along the curve to halfway to the next place, and `crossing`, how far it is to where another curve crosses its own.
+function curveTurn({ flat, blur }, [x, y], own = -1) {
+    let total = 0;
+    for (let i = 0; i < flat.length; ++i) {
+        if (i === own)
+            continue;
+        const [x0, y0, x1, y1] = flat[i], ax = x0 - x, ay = y0 - y, bx = x1 - x, by = y1 - y, cross = ax * by - ay * bx;
+        if (blur) {
+            const length = Math.hypot(x1 - x0, y1 - y0), tx = (x1 - x0) / length, ty = (y1 - y0) / length, h = cross / length, far = Math.hypot(h, blur);
+            total += h / far * (Math.atan((bx * tx + by * ty) / far) - Math.atan((ax * tx + ay * ty) / far));
+        } else
+            total += Math.atan2(cross, ax * bx + ay * by);
+    }
+    // With y down, a curve goes past counterclockwise as seen from its left.
+    return -total / (2 * Math.PI);
+}
+
+// How much each curve's turn adds to a color.
+const jumpSizes = colors => heldJumps().map(({ left, right, strength }) => colors[left].map((v, k) => strength * (v - colors[right][k])));
+
+// The places' colors as a sheet is held to them.
+function sheetColors(colors = stopColors()) {
+    const held = heldColors(colors);
+    if (!heldJumps())
+        return held;
+    const sizes = jumpSizes(colors), places = heldPlaces();
+    return held.map((color, i) => color.map((v, k) => v - sizes.reduce((sum, size, j) => sum + size[k] * places[i].turns[j], 0)));
+}
+
+// What the jumps add at a point in units of the box's shorter side.
+function jumpsAt(p, colors = stopColors()) {
+    const sizes = jumpSizes(colors), turns = heldJumps().map(curve => curveTurn(curve, p));
+    return [0, 1, 2, 3].map(k => sizes.reduce((sum, size, j) => sum + size[k] * turns[j], 0));
+}
+
+// The jumps as their shader takes them, four numbers at a time: where the places and the centers start and how many
+// places there are; the series' box; four for each curve; the curves' pieces; for the averages, each place with its
+// curve's own turn there and which curve it is, and what each of the average's centers is besides its color.
+function packedJumps(colors, centers = []) {
+    const curves = heldJumps(), sizes = jumpSizes(colors), { size, origin } = seriesBox(), places = heldPlaces(), [sx, sy] = boxScale();
+    let next = 2 + 4 * curves.length;
+    const heads = curves.map((curve, c) => {
+        const first = next;
+        next += curve.flat.length;
+        return [first, next, curve.blur, curve.strength, ...sizes[c], ...colors[curve.left], ...colors[curve.right]];
+    });
+    return [
+        curves.length, next, places.length, next + places.length, ...size, ...origin, ...heads.flat(), ...curves.flatMap(({ flat }) => flat.flat()),
+        ...places.flatMap(({ p, group, turns }) => [p[0] * sx, p[1] * sy, turns[group], group]),
+        ...centers.flatMap(({ group, strength, reach }) => [group, strength, ...reach]),
+    ];
+}
+
+const jumpShader = binding => TWO_SIDED_LINES ? `
+struct Jumps {
+    curves: f32,
+    firstPlace: f32,
+    places: f32,
+    firstCenter: f32,
+    size: vec2f,
+    origin: vec2f,
+    items: array<vec4f>,
+}
+@group(0) @binding(${binding}) var<storage, read> jumps: Jumps;
+
+fn jumpItem(i: u32) -> vec4f {
+    return jumps.items[i - 2u];
+}
+fn curveTurn(curve: u32, p: vec2f) -> f32 {
+    let head = jumpItem(2u + 4u * curve);
+    var total = 0.0;
+    for (var i = u32(head.x); i < u32(head.y); i++) {
+        let piece = jumpItem(i);
+        let a = piece.xy - p;
+        let b = piece.zw - p;
+        let across = a.x * b.y - a.y * b.x;
+        if (head.z > 0.0) {
+            let along = normalize(piece.zw - piece.xy);
+            let h = across / distance(piece.zw, piece.xy);
+            let far = sqrt(h * h + head.z * head.z);
+            total += h / far * (atan(dot(b, along) / far) - atan(dot(a, along) / far));
+        } else {
+            total += atan2(across, dot(a, b));
+        }
+    }
+    return total * -0.15915494309;
+}
+fn jumpsAt(p: vec2f) -> vec4f {
+    var color = vec4f(0.0);
+    for (var curve = 0u; curve < u32(jumps.curves); curve++) {
+        color += jumpItem(3u + 4u * curve) * curveTurn(curve, p);
+    }
+    return color;
+}
+` : "";
+// What a shader adds to a sheet's color at a point.
+const jumpTerm = at => TWO_SIDED_LINES ? ` + jumpsAt(${at})` : "";
+
+// A renderer's jumps, in a buffer of its own, and its binding, or none.
+function bindJumps(renderer, binding) {
+    if (!TWO_SIDED_LINES)
+        return [];
+    if (renderer.packedJumps !== renderer.gradient.jumps) {
+        renderer.packedJumps = renderer.gradient.jumps;
+        renderer.jumpBuffer = renderer.storageBuffer(renderer.jumpBuffer ?? null, Float32Array.from(renderer.gradient.jumps));
+    }
+    return [{ binding, resource: { buffer: renderer.jumpBuffer } }];
+}
 
 // MARK: - Weights for the sheets
 
@@ -389,7 +531,7 @@ function fitSpline(colors, within = false, defined = false, rounds = undefined) 
         const existing = points.findIndex(point => point.position[0] === position[0] && point.position[1] === position[1]);
         if (existing >= 0)
             points.splice(existing, 1);
-        points.push({ position, color: colors[i], stop: i, ring, along: i >= state.stops.length });
+        points.push({ position, color: colors[i], stop: i, ring, along: i >= ownPlaces() });
     };
     // With discs, after each stop's own place, those of its ring, as the series has them.
     heldPlaces().forEach((stop, i) => {
@@ -485,7 +627,8 @@ function fitSpline(colors, within = false, defined = false, rounds = undefined) 
     // range it was past, or for `within` of "hull" at the face of the colors' hull it was past. They come after the stops' own, for no stop, and are marked as a ring's points are.
     let held = null;
     if (within && own.length > 1) {
-        held = (within === "hull" ? heldInHull : heldPoints)(points, terms, term, tension, [-origin[0] / scale, -origin[1] / scale, (sx - origin[0]) / scale, (sy - origin[1]) / scale], 1 / (WITHIN_SPLINE_GRID * scale), rounds);
+        const jumps = heldJumps() ? { colors: stopColors(), at: ([x, y]) => jumpsAt([x * scale + origin[0], y * scale + origin[1]]) } : null;
+        held = (within === "hull" ? heldInHull : heldPoints)(points, terms, term, tension, [-origin[0] / scale, -origin[1] / scale, (sx - origin[0]) / scale, (sy - origin[1]) / scale], 1 / (WITHIN_SPLINE_GRID * scale), rounds, jumps);
         if (held) {
             for (const position of held.positions)
                 points.push({ position, color: null, stop: -1, ring: true, held: true, tension });
@@ -840,19 +983,19 @@ function colorHull(colors) {
 // how many holds there are. Null if the spline's system can't be solved or the colors are all one.
 //
 // `most` stops it after that many rounds, to show them: it then also has the places it would hold next, and those it
-// would let go.
-function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing, most = WITHIN_SPLINE_ROUNDS) {
+// would let go. With `jumps` it's the sheet and what they add that's kept within the hull, of their `colors`.
+function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing, most = WITHIN_SPLINE_ROUNDS, jumps = null) {
     const { places, around, taken, nx, ny } = lookedAt(points, [x0, y0, x1, y1], spacing);
     const all = places.length, fixed = points.length, size = fixed + terms.length;
     const ranges = [0, 1, 2, 3].map(k => {
-        const values = points.map(point => point.color[k]), range = Math.max(...values) - Math.min(...values);
+        const values = (jumps?.colors ?? points.map(point => point.color)).map(color => color[k]), range = Math.max(...values) - Math.min(...values);
         return range > 1e-9 ? range : 1;
     });
     const colors = points.map(point => point.color.map((v, k) => v / ranges[k]));
     // The places along lines have mixes of the stops' colors, so the stops' hull is theirs too, unless a stop isn't here,
     // being under another.
     const ofStops = colors.filter((_, i) => !points[i].along && !points[i].ring);
-    const hull = colorHull(ofStops.length < state.stops.length ? colors : ofStops);
+    const hull = colorHull(jumps ? jumps.colors.map(color => color.map((v, k) => v / ranges[k])) : ofStops.length < colorStops().length ? colors : ofStops);
     const { faces, dimension } = hull, F = faces.length;
     if (!dimension)
         return null;
@@ -917,6 +1060,8 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing, mos
         return null;
     const free = inverse.map(row => [0, 1, 2, 3].map(k => colors.reduce((sum, color, i) => sum + row[i] * color[k], 0)));
     const freeSheets = [0, 1, 2, 3].map(k => addUp(new Float64Array(all), parts, free.map(row => row[k])));
+    if (jumps)
+        places.forEach((place, c) => jumps.at(place).forEach((v, k) => freeSheets[k][c] += v / ranges[k]));
     // For a place held: the weights the spline's points take against a center there with a weight of one.
     const answers = new Map();
     const answerTo = place => {
@@ -1105,14 +1250,14 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing, mos
 let fittedSpline = null, fittedDefinition = null;
 function currentSpline(model = "spline") {
     if (model === "definition") {
-        const key = JSON.stringify([state.stops, heldPlaces(), state.width, state.height, state.space]);
+        const key = JSON.stringify([colorStops(), heldPlaces(), state.width, state.height, state.space]);
         if (fittedDefinition?.key !== key)
-            fittedDefinition = { key, spline: fitSpline(heldColors(), "hull", true) };
+            fittedDefinition = { key, spline: fitSpline(sheetColors(), "hull", true) };
         return fittedDefinition.spline;
     }
-    const key = JSON.stringify([state.stops, heldPlaces(), state.width, state.height, state.space, state.tension, state.tensionIn, state.seriesStops, splineWithin()]);
+    const key = JSON.stringify([colorStops(), heldPlaces(), state.width, state.height, state.space, state.tension, state.tensionIn, state.seriesStops, splineWithin()]);
     if (fittedSpline?.key !== key)
-        fittedSpline = { key, spline: fitSpline(heldColors(), splineWithin()) };
+        fittedSpline = { key, spline: fitSpline(sheetColors(), splineWithin()) };
     return fittedSpline.spline;
 }
 
@@ -1126,13 +1271,13 @@ let fittedRounds = null;
 function viewDefinition() {
     const whole = currentSpline("definition");
     if (state.view === "unheld")
-        return fitSpline(heldColors(), false, true);
+        return fitSpline(sheetColors(), false, true);
     if (state.view !== "rounds" || shownRound() >= definitionRounds())
         return whole;
     if (fittedRounds?.whole !== whole)
         fittedRounds = { whole, rounds: new Map() };
     if (!fittedRounds.rounds.has(shownRound()))
-        fittedRounds.rounds.set(shownRound(), fitSpline(heldColors(), "hull", true, shownRound()));
+        fittedRounds.rounds.set(shownRound(), fitSpline(sheetColors(), "hull", true, shownRound()));
     return fittedRounds.rounds.get(shownRound());
 }
 
@@ -1175,7 +1320,7 @@ function splineColor(spline, p) {
         for (let k = 0; k < 4; ++k)
             color[k] += weight[k] * basis;
     }
-    return color;
+    return heldJumps() ? jumpsAt([p[0] * sx, p[1] * sy]).map((v, k) => v + color[k]) : color;
 }
 
 // MARK: - Keeping within the stops' colors
@@ -1287,6 +1432,7 @@ struct Center {
 @group(0) @binding(2) var splineOut: texture_storage_2d<rgba32float, write>;
 ${limitShader(3)}
 ${shiftShader(4)}
+${jumpShader(5)}
 ${SPLINE_BASIS_SHADER}
 @compute @workgroup_size(8, 8)
 fn splineEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -1301,7 +1447,7 @@ fn splineEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
         let offset = p - centers[i].position;
         color += centers[i].weight * splineBasis(dot(offset, offset), select(0.0, centers[i].tension, spline.tension > 0.0));
     }
-    textureStore(splineOut, vec2<i32>(id.xy), limited(color));
+    textureStore(splineOut, vec2<i32>(id.xy), limited(color${jumpTerm("(uv - spline.window.xy) / spline.window.zw * spline.boxScale")}));
 }
 `;
 
@@ -1326,6 +1472,7 @@ struct SplinePixelCenter {
 @group(0) @binding(31) var<storage, read> splinePixelCenters: array<SplinePixelCenter>;
 ${limitShader(32)}
 ${shiftShader(33)}
+${jumpShader(34)}
 ${SPLINE_BASIS_SHADER}
 @fragment
 fn splinePixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
@@ -1335,7 +1482,7 @@ fn splinePixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
         let offset = p - splinePixelCenters[i].position;
         value += splinePixelCenters[i].weight * splineBasis(dot(offset, offset), select(0.0, splinePixelCenters[i].tension, splinePixel.tension > 0.0));
     }
-    let color = toSRGB(limited(value), display.space);
+    let color = toSRGB(limited(value${jumpTerm("input.uv * splinePixel.boxScale")}), display.space);
     let encoded = saturate(color.rgb + (ditherNoise(input.position.xy) - 0.5) / 255.0);
     return vec4<f32>(encoded * color.a, color.a);
 }
@@ -1392,6 +1539,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
             { binding: 31, resource: { buffer: this.centerBuffer } },
             { binding: 32, resource: { buffer: this.limitUniforms } },
             { binding: 33, resource: { buffer: this.shiftBuffer } },
+            ...bindJumps(this, 34),
         ]));
         pass.draw(3);
         pass.end();
@@ -1433,6 +1581,7 @@ class SplineRenderer extends WebGPUFreeformGradientRenderer {
                     { binding: 2, resource: this.view(level.values.textures[0]) },
                     { binding: 3, resource: { buffer: this.limitUniforms } },
                     { binding: 4, resource: { buffer: this.shiftBuffer } },
+                    ...bindJumps(this, 5),
                 ]));
                 this.pass.dispatchWorkgroups(Math.ceil(level.width / 8), Math.ceil(level.height / 8));
             }
@@ -1667,6 +1816,9 @@ function seriesPlaces(every = false) {
         places.push({ position, stop, ring, moved: Math.hypot(position[0] - raw[0], position[1] - raw[1]) > 1e-9 });
     };
     heldPlaces().forEach((stop, i) => {
+        // A curve goes on past the box, and isn't mirrored in.
+        if (heldJumps() && [stop.p[0] * sx + origin[0], stop.p[1] * sy + origin[1]].some((v, axis) => v < 0 || v > size[axis]))
+            return;
         add([stop.p[0] * sx + origin[0], stop.p[1] * sy + origin[1]], i, false);
         for (const [x, y] of ringPlaces(i))
             add([x + origin[0], y + origin[1]], i, true);
@@ -1782,9 +1934,9 @@ function tableColor(table, cosines, cut, [u, v]) {
 // once for each change to the stops, the box, its edges, the space or the table's size.
 let fittedSeries = null;
 function currentSeries() {
-    const key = JSON.stringify([state.stops, heldPlaces(), state.width, state.height, state.space, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
+    const key = JSON.stringify([colorStops(), heldPlaces(), state.width, state.height, state.space, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
     if (fittedSeries?.key !== key) {
-        const series = fitSeries(heldColors());
+        const series = fitSeries(sheetColors());
         fittedSeries = { key, series, table: seriesTable(series, state.cosines) };
     }
     // Solved within the stops' colors, the table is the bounded one, as far as it has got.
@@ -1803,8 +1955,8 @@ function seriesFraction(p) {
 
 // The series' color at a point of the gradient box: premultiplied, in the interpolation space.
 function seriesColorAt(p) {
-    const { table, kept } = currentSeries(), at = seriesFraction(p);
-    return withinColor(tableColor(table, state.cosines, state.cosines, at), kept, at);
+    const { table, kept } = currentSeries(), at = seriesFraction(p), color = withinColor(tableColor(table, state.cosines, state.cosines, at), kept, at);
+    return heldJumps() ? jumpsAt(p.map((v, axis) => v * boxScale()[axis])).map((v, k) => v + color[k]) : color;
 }
 
 
@@ -1825,7 +1977,7 @@ function seriesColorAt(p) {
 // So stops within BOUNDED_NEAR samples of each other are held to a mix of their colors, as the bounded biharmonic's
 // shares are, and what that leaves off each stop's color is put back around it, out to its nearest stop. Two in one
 // place are an even mix. Between its samples the table can still be a little past the range, and is cut off there.
-const solvesWithin = () => (state.limit === "within" || state.limit === "hull") && state.models.includes("series") && state.stops.length > 0;
+const solvesWithin = () => (state.limit === "within" || state.limit === "hull") && state.models.includes("series") && !heldJumps() && colorStops().length > 0;
 const WITHIN_PULL = 100, WITHIN_RELAXED = 1.6, WITHIN_SETTLED = 1e-5, WITHIN_MOST_STEPS = 6000, WITHIN_BUDGET = 8, WITHIN_MOST_SAMPLES = 32, WITHIN_GIVE = 1e-9;
 let within = null;
 
@@ -2123,7 +2275,10 @@ fn seriesGroup(at: vec2u, group: u32) -> vec4f {
 fn seriesColor(at: vec2u) -> vec4f {
     return seriesGroup(at, 0u);
 }
-`;
+${jumpShader(40)}${TWO_SIDED_LINES ? `fn seriesPoint(at: vec2u) -> vec2f {
+    return (sums.window.xy + (vec2f(at) + 0.5) / vec2f(sums.size) * sums.window.zw) * jumps.size - jumps.origin;
+}
+` : ""}`;
 
 // Writes the series' color into each texel of a grid. A number shown as the influence is has what's below 0
 // quartered, so that -1 is as blue as 1 is orange.
@@ -2184,7 +2339,7 @@ fn keptSeries(at: vec2u) -> vec4f {
             color += near.by * (1.0 - smoothstep(0.0, 1.0, distance(place, near.place) * near.over));
         }
     }
-    return limited(color);
+    return limited(color${jumpTerm("seriesPoint(at)")});
 }
 `,
     color: at => `keptSeries(${at})`,
@@ -2278,6 +2433,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
         pass.setBindGroup(0, this.bindGroup(this.pixelPipeline, [
             { binding: 0, resource: { buffer: this.displayUniforms } },
             ...sums,
+            ...bindJumps(this, 40),
             ...this.extra.map((buffer, i) => ({ binding: 33 + i, resource: { buffer } })),
         ]));
         pass.draw(3);
@@ -2304,6 +2460,7 @@ class SeriesRenderer extends WebGPUFreeformGradientRenderer {
                 this.pass.setPipeline(this.seriesPipeline);
                 this.pass.setBindGroup(0, this.bindGroup(this.seriesPipeline, [
                     ...sums,
+                    ...bindJumps(this, 40),
                     { binding: 3, resource: this.view(level.values.textures[0]) },
                     ...this.extra.map((buffer, i) => ({ binding: 4 + i, resource: { buffer } })),
                 ]));
@@ -2342,7 +2499,7 @@ MODEL_RENDERERS.series = SeriesRenderer;
 // The pull between the two copies starts weak, at BOUNDED_FIRST_PULL for BOUNDED_FIRST_STEPS steps, which finds the
 // shares' broad shape several times sooner, and ends strong, which is what brings the copies together. A strong pull all
 // along creeps, and can look settled well short of the answer.
-const BOUNDED_FIRST_PULL = 30, BOUNDED_FIRST_STEPS = 200, BOUNDED_PULL = 300, BOUNDED_SETTLED = 2e-4, BOUNDED_MOST_STEPS = 3000, BOUNDED_GIVE = 1e-6, BOUNDED_NEAR = 2.5;
+const BOUNDED_FIRST_PULL = 30, BOUNDED_FIRST_STEPS = 200, BOUNDED_PULL = 300, BOUNDED_SETTLED = 2e-4, BOUNDED_MOST_STEPS = 3000, BOUNDED_GIVE = 1e-6, BOUNDED_CURVE_GIVE = 1e-5, BOUNDED_NEAR = 2.5;
 let boundedSolve = null, boundedSlowly = false;
 
 // The shares `v` at one sample to the nearest that are 0 or more and add up to 1.
@@ -2371,7 +2528,7 @@ function boundedStep(solve) {
         solve.setUp = solve.setUpFor(BOUNDED_PULL);
         solve.correction.forEach(values => values.forEach((v, c) => values[c] = v * BOUNDED_FIRST_PULL / BOUNDED_PULL));
     }
-    const { N, setUp, cut, correction, tables, count, holds } = solve, all = N * N;
+    const { N, setUp, cut, correction, tables, count, holds, jumps } = solve, all = N * N;
     const samples = [], values = new Float64Array(count), order = new Float64Array(count);
     for (let k = 0; k < count; ++k) {
         const toward = new Float64Array(all);
@@ -2386,8 +2543,15 @@ function boundedStep(solve) {
     for (let c = 0; c < all; ++c) {
         for (let k = 0; k < count; ++k)
             values[k] = correction[k][c] += WITHIN_RELAXED * samples[k][c] + (1 - WITHIN_RELAXED) * cut[k][c];
+        // With jumps the shares are what's bounded, and the tables what's left of them.
+        if (jumps) {
+            for (let k = 0; k < count; ++k)
+                values[k] += jumps[k][c];
+        }
         toShares(values, order);
         for (let k = 0; k < count; ++k) {
+            if (jumps)
+                values[k] -= jumps[k][c];
             most = Math.max(most, Math.abs(values[k] - cut[k][c]), Math.abs(samples[k][c] - values[k]));
             correction[k][c] -= values[k];
             cut[k][c] = values[k];
@@ -2398,6 +2562,16 @@ function boundedStep(solve) {
     solve.settled = (most < BOUNDED_SETTLED && solve.steps > BOUNDED_FIRST_STEPS) || solve.steps >= BOUNDED_MOST_STEPS;
 }
 
+// What each stop's share has of the jumps, at a point or place where the curves' turns are `turns`.
+const jumpShares = turns => {
+    const shares = colorStops().map(() => 0);
+    heldJumps().forEach(({ left, right, strength }, i) => {
+        shares[left] += strength * turns[i];
+        shares[right] -= strength * turns[i];
+    });
+    return shares;
+};
+
 // Where the shares are held, and what each stop's is held to there: the series' places, but of a disc's rings only as
 // many as its table can tell apart, and none that it can't from another stop.
 function boundedPlaces() {
@@ -2405,17 +2579,30 @@ function boundedPlaces() {
     const between = (a, b) => Math.hypot(a.position[0] - b.position[0], a.position[1] - b.position[1]);
     const kept = [], held = heldPlaces();
     for (const place of places) {
+        // Where two curves cross, each has shares there that the other doesn't, and a table held to both would ring.
+        if (held[place.stop].crossing < 2 * sample)
+            continue;
         // Along a line, only as many places as the table can tell apart.
-        if (place.stop >= state.stops.length && kept.some(other => isAlong(other.stop, place.stop, held) && between(other, place) < 0.7 * sample))
+        if (place.stop >= ownPlaces() && kept.some(other => isAlong(other.stop, place.stop, held) && between(other, place) < 0.7 * sample))
             continue;
         if (!place.ring || (!kept.some(other => other.stop === place.stop && between(other, place) < sample) && !places.some(other => !other.ring && other.stop !== place.stop && between(other, place) < near)))
             kept.push(place);
+    }
+    if (heldJumps()) {
+        // Curves have no places of their stops' own. Those that come close are held as they are, and missed a little.
+        const holds = kept.map(({ stop }) => {
+            const hold = jumpShares(held[stop].turns).map(v => -v);
+            for (const [stopOfMix, share] of mixOf(stop, held))
+                hold[stopOfMix] += share;
+            return hold;
+        });
+        return { size, origin, places: kept, holds, nearby: colorStops().map(() => []), near };
     }
     // 0 for places too far apart to matter to each other, to 1 for the same place, and level there: two places all but
     // together, held to values any further apart, would hold the shares to a slope.
     const nearness = apart => Math.max(0, 1 - (apart / near) ** 2) ** 2;
     const holds = kept.map(place => {
-        const hold = state.stops.map(() => 0);
+        const hold = colorStops().map(() => 0);
         for (const [stop, share] of mixOf(place.stop, held))
             hold[stop] = share;
         // Places on one line go from each stop's share to the next's as they are.
@@ -2430,8 +2617,8 @@ function boundedPlaces() {
     });
     // For each stop, the ones near it: where, how far, and how much of its share is brought to 0 there. That's all of
     // it but for the last of the way out, so that nothing jumps as a stop goes.
-    const points = kept.filter(place => !place.ring && place.stop < state.stops.length);
-    const nearby = state.stops.map((_, i) => points.filter(place => place.stop !== i).map(({ position }) => {
+    const points = kept.filter(place => !place.ring && place.stop < colorStops().length);
+    const nearby = colorStops().map((_, i) => points.filter(place => place.stop !== i).map(({ position }) => {
         const apart = between(points[i], { position });
         return { position, apart, amount: clamp(20 * (1 - apart / near), 0, 1) };
     }).filter(({ apart, amount }) => apart > 0 && amount > 0));
@@ -2451,13 +2638,13 @@ function boundedShares(advance = false) {
     const box = boundedPlaces(), N = Math.min(state.cosines, WITHIN_MOST_SAMPLES), tension = boxTension();
     const key = JSON.stringify([box, N, tension]);
     if (boundedSolve?.key !== key) {
-        const { size, places, holds, nearby, near } = box, count = state.stops.length;
-        const points = places.filter(place => !place.ring && place.stop < count).map(place => place.position);
+        const { size, places, holds, nearby, near } = box, count = colorStops().length;
+        const curves = heldJumps(), points = curves ? colorStops().map(stop => stop.p) : places.filter(place => !place.ring && place.stop < count).map(place => place.position);
         const between = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
         const last = boundedSolve?.count === count && boundedSolve.N === N && points.every((point, i) => between(point, boundedSolve.points[i]) < near) ? boundedSolve : null;
         // Where two stops are all but one, how their shares differ away from them is the last thing a solve gets
         // right, and it's next to nothing: so what's gone on from has their shares evened out, by how near they are.
-        const even = points.map(a => points.map(b => Math.max(0, 1 - (between(a, b) / near) ** 2) ** 8));
+        const even = points.map((a, i) => points.map((b, j) => curves ? Number(i === j) : Math.max(0, 1 - (between(a, b) / near) ** 2) ** 8));
         const goOn = shares => {
             const from = even.map(row => row.reduce((a, b) => a + b, 0));
             return shares.map((_, k) => {
@@ -2470,11 +2657,20 @@ function boundedShares(advance = false) {
                 return sum;
             });
         };
-        const setUpFor = pull => withinSetUp({ size, tension, places: places.map(place => place.position) }, N, pull, BOUNDED_GIVE);
+        const setUpFor = pull => withinSetUp({ size, tension, places: places.map(place => place.position) }, N, pull, curves ? BOUNDED_CURVE_GIVE : BOUNDED_GIVE);
+        // What the jumps add to each share at the table's samples.
+        let jumps = null;
+        if (curves) {
+            jumps = points.map(() => new Float64Array(N * N));
+            for (let c = 0; c < N * N; ++c) {
+                const at = [(Math.floor(c / N) + 0.5) / N * size[0] - box.origin[0], (c % N + 0.5) / N * size[1] - box.origin[1]];
+                jumpShares(curves.map(curve => curveTurn(curve, at))).forEach((v, k) => jumps[k][c] = v);
+            }
+        }
         boundedSolve = {
-            key, N, count, size, holds, nearby,
+            key, N, count, size, holds, nearby, jumps,
             points, setUpFor, setUp: setUpFor(BOUNDED_FIRST_PULL),
-            cut: last ? goOn(last.cut) : points.map(() => new Float64Array(N * N).fill(1 / count)),
+            cut: last ? goOn(last.cut) : points.map((_, k) => jumps ? jumps[k].map(v => 1 / count - v) : new Float64Array(N * N).fill(1 / count)),
             correction: last ? goOn(last.correction) : points.map(() => new Float64Array(N * N)),
             groups: Math.ceil(count / 4), tables: new Float32Array(Math.ceil(count / 4) * N * N * 4),
             steps: 0, settled: false, revision: (boundedSolve?.revision ?? 0) + 1,
@@ -2500,12 +2696,13 @@ const BOUNDED_NONE = 1e-4;
 // Each stop's share at a point, 0 to 1 across and down the gradient box, with the stops' weights.
 function boundedSharesAt(p) {
     const { N, count, size, nearby, tables, groups } = boundedShares(), at = seriesFraction(p), place = [at[0] * size[0], at[1] * size[1]];
-    const shares = state.stops.map(() => 0);
+    const curves = heldJumps(), turns = curves && jumpShares(curves.map(curve => curveTurn(curve, p.map((v, axis) => v * boxScale()[axis]))));
+    const shares = colorStops().map(() => 0);
     for (let group = 0; group < groups; ++group) {
         tableColor(tables.subarray(group * N * N * 4, (group + 1) * N * N * 4), N, N, at).forEach((share, k) => {
             const i = group * 4 + k;
             if (i < count)
-                shares[i] = Math.max(0, share - BOUNDED_NONE) * nearShare(nearby[i], place) * stopPull(state.stops[i]);
+                shares[i] = Math.max(0, share + (turns ? turns[i] : 0) - BOUNDED_NONE) * nearShare(nearby[i], place) * stopPull(colorStops()[i]);
         });
     }
     const total = shares.reduce((a, b) => a + b, 0);
@@ -2557,7 +2754,16 @@ fn boundedColor(at: vec2u) -> vec4f {
     var most = vec2f(0.0);
     var own = vec4f(0.0);
     for (var group = 0u; group < sums.groups; group++) {
-        let shares = max(seriesGroup(at, group) - ${BOUNDED_NONE}, vec4f(0.0));
+        ${TWO_SIDED_LINES ? `var held = seriesGroup(at, group);
+        for (var side = 0u; side < 2u; side++) {
+            let curve = group * 2u + side;
+            if (curve < u32(jumps.curves)) {
+                let turn = curveTurn(curve, seriesPoint(at)) * jumpItem(2u + 4u * curve).w;
+                held[side * 2u] += turn;
+                held[side * 2u + 1u] -= turn;
+            }
+        }` : "let held = seriesGroup(at, group);"}
+        let shares = max(held - ${BOUNDED_NONE}, vec4f(0.0));
         for (var k = 0u; k < 4u; k++) {
             let share = shares[k] * boundedStops[group * 4u + k].pull * nearShare(group * 4u + k, place);
             color += boundedStops[group * 4u + k].color * share;
@@ -2603,7 +2809,7 @@ MODEL_RENDERERS.bounded = BoundedRenderer;
 // The shares a box's renderer takes, a step further each time they're asked for until they settle.
 function rendererShares(colors, territory) {
     const { N, size, nearby, groups, tables, revision } = boundedShares(true);
-    const series = { cosines: N, cut: N, groups, revision, territory, size, nearby, stops: state.stops.map((stop, i) => [stopPull(stop), ...colors[i]]) };
+    const series = { cosines: N, cut: N, groups, revision, territory, size, nearby, stops: colorStops().map((stop, i) => [stopPull(stop), ...colors[i]]) };
     Object.defineProperty(series, "table", { value: tables.slice(), enumerable: false });
     return series;
 }
@@ -2619,23 +2825,25 @@ const AVERAGE_POWERS = [1, 2, 3, 4];
 
 // The stops as the average takes them: each its place, in units of the box's shorter side, then its color. Where
 // stops share a place, the last one is used.
-function averageCenters(colors, model = "average") {
+function averageCenters(colors, model = "average", stops = null) {
     const [sx, sy] = boxScale();
-    const centers = [], pulls = [], own = [];
+    const centers = [], pulls = [], own = [], ends = [], jumps = heldJumps();
     (model === "standin" ? fewerPlaces() : heldPlaces()).forEach((stop, i) => {
         if (!stop)
             return;
         const position = [stop.p[0] * sx, stop.p[1] * sy];
         const existing = centers.findIndex(center => center[0] === position[0] && center[1] === position[1]);
         if (existing >= 0) {
-            for (const list of [centers, pulls, own])
+            for (const list of [centers, pulls, own, ends])
                 list.splice(existing, 1);
         }
-        centers.push([...position, ...colors[i]]);
+        // A curve's sides are mixed where they're seen from, so its places' colors are what a weak one gives way to.
+        centers.push([...position, ...(jumps ? [0, 1, 2, 3].map(k => (stop.without ?? []).reduce((sum, [from, share]) => sum + share * stops[from][k], 0)) : colors[i])]);
         pulls.push(placePull(stop, model));
         own.push(i);
+        ends.push(stop);
     });
-    return { model, boxScale: [sx, sy], power: model === "average" ? state.power : 0, options: mixOptions(model), centers, pulls, own };
+    return { ...(jumps ? { jumps: packedJumps(stops, ends), curves: jumps.length } : {}), model, boxScale: [sx, sy], power: model === "average" ? state.power : 0, options: mixOptions(model), centers, pulls, own };
 }
 
 // The places the balanced average takes, null for those it leaves out. Its work at a pixel goes up faster than the square
@@ -2644,7 +2852,9 @@ function averageCenters(colors, model = "average") {
 // nearest on its line.
 const STAND_IN_PLACES = 24;
 function fewerPlaces() {
-    const all = heldPlaces(), [sx, sy] = boxScale(), stops = state.stops.length, between = all.length - stops, room = Math.max(STAND_IN_PLACES - stops, 8);
+    if (heldJumps())
+        return fewerOnCurves();
+    const all = heldPlaces(), [sx, sy] = boxScale(), stops = colorStops().length, between = all.length - stops, room = Math.max(STAND_IN_PLACES - stops, 8);
     if (between <= room)
         return all;
     const kept = new Set(Array.from({ length: room }, (_, k) => stops + Math.floor((k + 0.5) * between / room)));
@@ -2654,6 +2864,24 @@ function fewerPlaces() {
             return;
         const apart = other => Math.hypot((other.p[0] - place.p[0]) * sx, (other.p[1] - place.p[1]) * sy);
         places.filter(other => other && other.group === place.group).reduce((best, other) => apart(other) < apart(best) ? other : best).count += place.count;
+    });
+    return places;
+}
+
+// The same for curves with two sides: about STAND_IN_ON_CURVES in all, and at least 4 on each curve, spread evenly along it.
+// With 40, the colors beside a curve were muddy between its places.
+const STAND_IN_ON_CURVES = 72;
+
+function fewerOnCurves() {
+    const all = heldPlaces(), places = all.map(() => null);
+    heldJumps().forEach((_, curve) => {
+        const own = all.map((_, i) => i).filter(i => all[i].group === curve);
+        const room = Math.min(own.length, Math.max(4, Math.round(own.length * STAND_IN_ON_CURVES / all.length)));
+        for (let k = 0; k < room; ++k) {
+            const some = own.slice(Math.round(k * own.length / room), Math.round((k + 1) * own.length / room)), kept = some[some.length >> 1];
+            const { from } = all[some[0]], { to } = all[some.at(-1)];
+            places[kept] = { ...all[kept], count: some.reduce((sum, i) => sum + all[i].count, 0), reach: [(to[0] - from[0]) / 2, (to[1] - from[1]) / 2] };
+        }
     });
     return places;
 }
@@ -2791,11 +3019,12 @@ function standInShares({ boxScale: [sx, sy], options: { standReach, standBlend }
 // The same in a shader, for up to `most` stops. Solving them all together costs the cube of how many there are, so each
 // round solves only those with a share over 0.0001 together, and moves the rest one by one; it stops when nothing
 // moves. `apart` is a table of how far the stops are from each other, to the power β.
-const standInShader = (uniforms, centers, apart, { most, territory, stops, standReach, standBlend }) => {
+const standInShader = (uniforms, centers, apart, { most, territory, stops, curves, standReach, standBlend }) => {
     const together = Math.min(most, 32);
     return `
 const standInReach = ${standReach.toFixed(4)};
 fn averageColor(p: vec2f) -> vec4f {
+    setSides(p);
     let count = ${uniforms}.count;
     // The log of each stop's distance, and of the nearest's, which every length is taken over.
     var far: array<f32, ${most}>;
@@ -2804,7 +3033,7 @@ fn averageColor(p: vec2f) -> vec4f {
         let offset = p - ${centers}[i].position;
         let square = dot(offset, offset);
         if (square <= 1e-12) {
-            return ${centers}[i].color;
+            return centerColor(i);
         }
         far[i] = 0.5 * log(square);
         near = min(near, far[i]);
@@ -2953,10 +3182,10 @@ fn averageColor(p: vec2f) -> vec4f {
             break;
         }
     }
-    ${territory ? territoryOf(centers, "count", territory, stops) : ""}
+    ${territory ? territoryOf(centers, "count", territory, stops, curves) : ""}
     var color = vec4f(0.0);
     for (var i = 0u; i < count; i++) {
-        color += ${centers}[i].color * shares[i];
+        color += centerColor(i) * shares[i];
     }
     return color;
 }
@@ -2966,14 +3195,16 @@ fn averageColor(p: vec2f) -> vec4f {
 // In place of the mix, the territory a point is in, from the centers' `shares`, which don't have to add up to 1. Those
 // are made the stops' first, of which there are `stops`, by the stops each center's color is from: packedMix(). The
 // stops' own colors are after the centers.
-const territoryOf = (centers, count, kind, stops) => `
+const territoryOf = (centers, count, kind, stops, curves) => `
     var each: array<f32, ${stops}>;
     var sum = 0.0;
     for (var i = 0u; i < ${count}; i++) {
-        let stops = ${centers}[i].stops;
+        ${curves ? `let curve = u32(jumpItem(u32(jumps.firstCenter) + i).x);
+        each[2u * curve] += shares[i] * sides[curve];
+        each[2u * curve + 1u] += shares[i] * (1.0 - sides[curve]);` : `let stops = ${centers}[i].stops;
         let second = f32(stops >> 24u) / 255.0;
         each[stops & 0xfffu] += shares[i] * (1.0 - second);
-        each[(stops >> 12u) & 0xfffu] += shares[i] * second;
+        each[(stops >> 12u) & 0xfffu] += shares[i] * second;`}
         sum += shares[i];
     }
     var first = 0u;
@@ -2989,6 +3220,45 @@ const territoryOf = (centers, count, kind, stops) => `
     return territoryColor(${centers}[${count} + first].color, largest / sum, ${kind}u);
 `;
 
+// With jumps, an average's centers are places on curves with a color on each side. setSides() works out how much of each
+// curve is its left color as seen from a point: a half and its turn, less what the turn is on the curve itself, averaged
+// over its places by how near they are. centerColor() is then a center's color, and centerOffset() the way to the
+// nearest of its stretch of the curve, so that a row of places is a line and not dots. standIn's lengths are between
+// places, so it goes by those.
+const centerShader = (centers, { curves }) => curves ? `
+var<private> sides: array<f32, ${curves}>;
+fn setSides(p: vec2f) {
+    var off: array<vec2f, ${curves}>;
+    for (var i = 0u; i < u32(jumps.places); i++) {
+        let place = jumpItem(u32(jumps.firstPlace) + i);
+        let square = max(dot(place.xy - p, place.xy - p), 1e-10);
+        let near = 1.0 / (square * sqrt(square));
+        off[u32(place.w)] += near * vec2f(place.z, 1.0);
+    }
+    for (var curve = 0u; curve < ${curves}u; curve++) {
+        sides[curve] = saturate(0.5 + curveTurn(curve, p) - off[curve].x / max(off[curve].y, 1e-20));
+    }
+}
+fn centerColor(i: u32) -> vec4f {
+    let extra = jumpItem(u32(jumps.firstCenter) + i);
+    let head = 2u + 4u * u32(extra.x);
+    return ${centers}[i].color + extra.y * mix(jumpItem(head + 3u), jumpItem(head + 2u), sides[u32(extra.x)]);
+}
+fn centerOffset(i: u32, p: vec2f) -> vec2f {
+    let reach = jumpItem(u32(jumps.firstCenter) + i).zw;
+    let offset = ${centers}[i].position - p;
+    return offset - reach * clamp(dot(offset, reach) / max(dot(reach, reach), 1e-20), -1.0, 1.0);
+}
+` : `
+fn setSides(p: vec2f) {}
+fn centerColor(i: u32) -> vec4f {
+    return ${centers}[i].color;
+}
+fn centerOffset(i: u32, p: vec2f) -> vec2f {
+    return ${centers}[i].position - p;
+}
+`;
+
 // The one or two stops a place's color is from, 12 bits each, and how much of the second, in 8.
 function packedMix(place) {
     const [[first], [second, share] = [first, 0]] = mixOf(place);
@@ -2997,16 +3267,17 @@ function packedMix(place) {
 
 // The average's color at a point in units of the box's shorter side. `uniforms` and `centers` name a shader's own.
 // Each direction is taken with its opposite: a stop is on one side or the other.
-const averageShader = (uniforms, centers, { most, territory, stops, shadowSharpness = SHADOW_SHARPNESS, shadowFalloff = SHADOW_FALLOFF, shadowDirections = SHADOW_DIRECTIONS }) => `
+const averageShader = (uniforms, centers, { most, territory, stops, curves, shadowSharpness = SHADOW_SHARPNESS, shadowFalloff = SHADOW_FALLOFF, shadowDirections = SHADOW_DIRECTIONS }) => `
 const shadowDirections = array<vec2f, ${shadowDirections / 2}>(${Array.from({ length: shadowDirections / 2 }, (_, d) => 2 * Math.PI * (d + 0.5) / shadowDirections).map(angle => `vec2f(${Math.cos(angle).toFixed(8)}, ${Math.sin(angle).toFixed(8)})`).join(", ")});
 
 fn averageColor(p: vec2f) -> vec4f {
+    setSides(p);
     var nearest = 0.0;
     for (var i = 0u; i < ${uniforms}.count; i++) {
-        let offset = ${centers}[i].position - p;
+        let offset = centerOffset(i, p);
         let square = dot(offset, offset);
         if (square <= 1e-12) {
-            return ${centers}[i].color;
+            return centerColor(i);
         }
         nearest = max(nearest, ${centers}[i].pull * inverseSqrt(square));
     }
@@ -3015,13 +3286,13 @@ fn averageColor(p: vec2f) -> vec4f {
     ${territory ? `var shares: array<f32, ${most}>;` : ""}
     if (${uniforms}.power > 0.0) {
         for (var i = 0u; i < ${uniforms}.count; i++) {
-            let offset = ${centers}[i].position - p;
+            let offset = centerOffset(i, p);
             let share = pow(${centers}[i].pull * inverseSqrt(dot(offset, offset)) / nearest, ${uniforms}.power);
-            color += ${centers}[i].color * share;
+            color += centerColor(i) * share;
             total += share;
             ${territory ? "shares[i] = share;" : ""}
         }
-        ${territory ? territoryOf(centers, `${uniforms}.count`, territory, stops) : "return color / total;"}
+        ${territory ? territoryOf(centers, `${uniforms}.count`, territory, stops, curves) : "return color / total;"}
     }
     for (var d = 0u; d < ${shadowDirections / 2}u; d++) {
         let direction = shadowDirections[d];
@@ -3030,13 +3301,13 @@ fn averageColor(p: vec2f) -> vec4f {
         var sums = vec2f(0.0);
         ${territory ? `var sides: array<vec2f, ${most}>;` : ""}
         for (var i = 0u; i < ${uniforms}.count; i++) {
-            let offset = ${centers}[i].position - p;
+            let offset = centerOffset(i, p);
             let near = dot(offset, direction) / dot(offset, offset) * (${centers}[i].pull / nearest);
             var share = near;
             ${"share *= share; ".repeat(Math.log2(shadowSharpness))}
             let side = select(vec2f(0.0, share), vec2f(share, 0.0), near > 0.0);
-            ahead += ${centers}[i].color * side.x;
-            behind += ${centers}[i].color * side.y;
+            ahead += centerColor(i) * side.x;
+            behind += centerColor(i) * side.y;
             sums += side;
             ${territory ? "sides[i] = side;" : ""}
         }
@@ -3047,7 +3318,7 @@ fn averageColor(p: vec2f) -> vec4f {
             shares[i] += dot(sides[i], by);
         }` : ""}
     }
-    ${territory ? territoryOf(centers, `${uniforms}.count`, territory, stops) : "return color / total;"}
+    ${territory ? territoryOf(centers, `${uniforms}.count`, territory, stops, curves) : "return color / total;"}
 }
 `;
 
@@ -3070,6 +3341,7 @@ struct AverageCenter {
 @group(0) @binding(1) var<storage, read> averageCenters: array<AverageCenter>;
 @group(0) @binding(2) var averageOut: texture_storage_2d<rgba32float, write>;
 ${kind.standIn ? "@group(0) @binding(3) var<storage, read> averageApart: array<f32>;" : ""}
+${jumpShader(4)}${centerShader("averageCenters", kind)}
 ${kind.territory ? TERRITORY_SHADER : ""}${kind.standIn ? standInShader("average", "averageCenters", "averageApart", kind) : averageShader("average", "averageCenters", kind)}
 @compute @workgroup_size(8, 8)
 fn averageEvaluate(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -3099,6 +3371,7 @@ struct AveragePixelCenter {
 @group(0) @binding(30) var<uniform> averagePixel: AveragePixel;
 @group(0) @binding(31) var<storage, read> averagePixelCenters: array<AveragePixelCenter>;
 ${kind.standIn ? "@group(0) @binding(32) var<storage, read> averagePixelApart: array<f32>;" : ""}
+${jumpShader(33)}${centerShader("averagePixelCenters", kind)}
 ${kind.territory ? TERRITORY_SHADER : ""}${kind.standIn ? standInShader("averagePixel", "averagePixelCenters", "averagePixelApart", kind) : averageShader("averagePixel", "averagePixelCenters", kind)}
 @fragment
 fn averagePixelFragment(input: DisplayVertex) -> @location(0) vec4<f32> {
@@ -3122,9 +3395,9 @@ class AverageRenderer extends WebGPUFreeformGradientRenderer {
 
     // The pipelines for the gradient's average and its settings, which are written into its shader. The balanced one's
     // has room for a number of stops, a power of 2, and so has any that shows territories.
-    pipelinesFor({ model, options, centers, territory, stops }) {
+    pipelinesFor({ model, options, centers, territory, stops, curves = 0 }) {
         const standIn = model === "standin";
-        const kind = { standIn, territory, stops: territory ? stops.length : 0, most: standIn || territory ? Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(1, centers.length)))) : 0, ...options };
+        const kind = { standIn, territory, curves, stops: territory ? stops.length : 0, most: standIn || territory ? Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(1, centers.length)))) : 0, ...options };
         const key = JSON.stringify(kind);
         if (!this.averagePipelines.has(key)) {
             const { device, shaderOptions: { shader, format } } = this;
@@ -3166,6 +3439,7 @@ class AverageRenderer extends WebGPUFreeformGradientRenderer {
             { binding: 30, resource: { buffer: this.pixelUniforms } },
             { binding: 31, resource: { buffer: this.centerBuffer } },
             ...(gradient.average.model === "standin" ? [{ binding: 32, resource: { buffer: this.apartBuffer } }] : []),
+            ...bindJumps(this, 33),
         ]));
         pass.draw(3);
         pass.end();
@@ -3207,6 +3481,7 @@ class AverageRenderer extends WebGPUFreeformGradientRenderer {
                     { binding: 1, resource: { buffer: this.centerBuffer } },
                     { binding: 2, resource: this.view(level.values.textures[0]) },
                     ...(standIn ? [{ binding: 3, resource: { buffer: this.apartBuffer } }] : []),
+                    ...bindJumps(this, 4),
                 ]));
                 this.pass.dispatchWorkgroups(Math.ceil(level.width / 8), Math.ceil(level.height / 8));
             }
@@ -3337,11 +3612,12 @@ const seriesShows = view => view.model === "series" && (state.view === "table" |
 function pointGradient(model, part = false) {
     const influence = part === true, territory = part === "picture" ? territoryKind() : 0;
     // For the influence, the selected stop is 1 and the others 0, in srgb-linear.
-    const own = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : stopColors(), colors = heldColors(own);
+    const own = influence ? colorStops().map((_, i) => [...Array(3).fill(isChosen(i) ? 1 : 0), 1]) : stopColors(), colors = mixesByShares(model) ? heldColors(own) : sheetColors(own);
+    const average = isAverage(model) ? averageCenters(colors, model, own) : null;
     const formula = isSpline(model) || model === "series" || mixesByShares(model);
     const points = [];
     heldPlaces().forEach((stop, i) => points.push(...colors[i], ...(model === "series" || model === "bounded" ? seriesPoint(stop) : stop.p), formula ? 0 : spreadRadius(stop), 0));
-    const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
+    const middle = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
     // Weights: for the sheets a shift, and for the harmonic grid what each stop's share is multiplied by. The views of
     // one stop's part in a sheet, but for its influence, show it as it is.
     const shift = !influence || state.view === "influence" ? weightShift(model) : null;
@@ -3349,15 +3625,16 @@ function pointGradient(model, part = false) {
     // The series is a sum taken along rows and columns, which a shift bends, so with weights it's drawn from the grid.
     const perPixel = !influence && state.splineDrawing === "pixel" && !(shift && model === "series");
     // The whole gradient is kept to the stops' colors, if it's kept at all: not a part of it, nor one number.
-    const limit = !influence && (state.limit === "clamp" || state.limit === "ease") && colors.length && !showsPart(model) ? stopLimits(colors) : null;
+    const limit = !influence && (state.limit === "clamp" || state.limit === "ease") && colors.length && !showsPart(model) ? stopLimits(heldJumps() ? own : colors) : null;
     return {
         space: influence ? spaceIndex("srgb-linear") : spaceIndex(state.space), resolution: solveResolution(), model,
-        isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
-        isOpaque: colors.every(c => c[3] >= 1),
+        isEmpty: !points.length, average: middle, points, segments: [], lines: [], hasTwoSidedLines: false,
+        isOpaque: own.every(c => c[3] >= 1),
+        ...(heldJumps() ? { jumps: average?.jumps ?? packedJumps(own) } : {}),
         ...(shift ? { shift } : {}),
         ...(weighs ? { pulls: heldPlaces().map(stop => 2 ** clamp(stop.weight ?? 0, -HARMONIC_MOST, HARMONIC_MOST)) } : {}),
         ...(isSpline(model) ? { spline: rendererSpline(colors, influence, model), perPixel, limit: model === "spline" ? limit : null } : {}),
-        ...(isAverage(model) ? { average: { ...averageCenters(colors, model), territory, ...(territory ? { stops: own } : {}) }, perPixel: perPixel && (model !== "standin" || fewerPlaces().filter(place => place).length <= STAND_IN_MOST_AT_PIXELS) } : {}),
+        ...(isAverage(model) ? { average: { ...average, territory, ...(territory ? { stops: own } : {}) }, perPixel: perPixel && (model !== "standin" || fewerPlaces().filter(place => place).length <= STAND_IN_MOST_AT_PIXELS) } : {}),
         ...(model === "bounded" && points.length ? {
             series: rendererShares(own, territory), perPixel, seriesGrid: seriesPart(...viewWindow()), shown: seriesPart(0, 0, 1, 1),
         } : {}),
@@ -3370,3 +3647,17 @@ function pointGradient(model, part = false) {
         } : {}),
     };
 }
+
+// A model's name in made-up CSS, with its settings. The series' tension is made up too: a number after the model.
+function modelCSS(model) {
+    return ({ series: "biharmonic", definition: "bounded-spline", standin: "balanced" }[model] ?? model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "")
+        // The series is solved within the stops' colors component by component either way.
+        + (model === "spline" || model === "series" ? { none: "", clamp: " clamped", ease: " eased", within: " within", hull: model === "spline" ? " within-hull" : " within" }[state.limit] : "")
+        + ((model === "series" || model === "bounded") && state.outside === "grow" ? " grow" : "");
+}
+
+// The models in which a stop can hold a disc, as points around it.
+const takesDiscs = model => model === "series" || model === "spline" || model === "bounded";
+
+// The models solved on the grid.
+const usesGrid = model => model === "biharmonic" || model === "harmonic";

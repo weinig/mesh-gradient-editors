@@ -177,6 +177,9 @@ const influenceAvailable = () => !!(selection && state.curves[selection.curve]);
 const PRESET_KEYS = ["curves"];
 const TWO_SIDED_LINES = true;
 const DEFAULT_PRESET = 2;
+// The boxes shown to start with: the renderer's own two, and two that can't overshoot and
+// have nothing to solve.
+EXTRA.defaultModels = ["biharmonic", "harmonic", "shadowed", "standin"];
 
 function resetEditing() {
     selection = null;
@@ -256,6 +259,14 @@ function acceptsState(data) {
         curve.free = !!curve.free;
         return sound(curve) && sides.every(side => typeof curve[side] === "string");
     });
+    acceptsModels(data);
+    // These are the freeform-gradient() editor's: a place has no disc, and what's outside the box isn't mirrored in.
+    Object.assign(data, { seriesStops: "point", tensionIn: "box", outside: "mirror" });
+    if (data.limit !== "clamp" && data.limit !== "ease")
+        data.limit = "none";
+    if (!LINE_SPACINGS.includes(data.lineSpacing))
+        data.lineSpacing = LINE_SPACING;
+    data.linePlaces = !!data.linePlaces;
     return true;
 }
 
@@ -263,16 +274,14 @@ function presetState(index) {
     return {
         ...commonState(),
         showCurves: state?.showCurves ?? true,
+        lineSpacing: state?.lineSpacing ?? LINE_SPACING,
+        linePlaces: state?.linePlaces ?? false,
+        ...modelsState(),
         ...structuredClone(PRESETS[index].state),
     };
 }
 
 // MARK: - Curves to segments
-
-const boxScale = () => {
-    const shorter = Math.min(state.width, state.height);
-    return [state.width / shorter, state.height / shorter];
-};
 
 // A curve as Bézier nodes: a path's own, or a shape's.
 function curveNodes(curve) {
@@ -435,6 +444,148 @@ function offsetPieces(flat, distance, closed) {
     return flat.map((_, i) => [...joints[i], ...joints[i + 1]]);
 }
 
+// MARK: - Places along the curves
+
+// The models with no grid are held at places, so a curve is a row of them, this far apart in percent of the box's shorter
+// side, and at most LINE_MOST in all.
+const LINE_SPACINGS = [2, 3, 4, 6, 8, 12], LINE_SPACING = 4, LINE_MOST = 160;
+
+// What holds those models: the curves that hold anything, as heldJumps() has them, two stops for each, its left color and
+// its right one, and the places along them.
+//
+// No place is at a joint between two straight pieces, where the curve turns by more than nothing. Near an open end there
+// are more, since a sheet is held hardest there. Where curves cross, both would hold the sheet to their own colors, so the
+// later curve's places are kept.
+let held = null;
+function heldCurves() {
+    const shapes = state.curves.map(({ left, right, inside, outside, ...shape }) => shape);
+    const key = JSON.stringify([shapes, state.width, state.height, state.lineSpacing]);
+    if (held?.key !== key)
+        held = { key, ...placesOn(state.curves.map((curve, index) => ({ curve, index, flat: pieces(curve) })).filter(({ curve, flat }) => flat.length && (curve.strength ?? 100) > 0)) };
+    return held;
+}
+const heldPlaces = () => heldCurves().places;
+const heldJumps = () => heldCurves().jumps;
+const isChosen = index => heldCurves().drawn[index >> 1] === selection?.curve;
+function colorStops() {
+    return heldCurves().drawn.flatMap((index, i) => {
+        const curve = state.curves[index];
+        return sideColors(curve, pieces(curve)).map(color => ({ p: heldCurves().middles[i], color }));
+    });
+}
+
+function placesOn(drawn) {
+    const [sx, sy] = boxScale(), shorter = Math.min(state.width, state.height);
+    const jumps = drawn.map(({ curve, flat }, i) => ({
+        flat: flat.map(([x0, y0, x1, y1]) => [x0 * sx, y0 * sy, x1 * sx, y1 * sy]).filter(([x0, y0, x1, y1]) => Math.hypot(x1 - x0, y1 - y0) > 1e-7),
+        blur: (curve.blur ?? 0) / shorter / 2, strength: (curve.strength ?? 100) / 100, left: 2 * i, right: 2 * i + 1,
+    }));
+    const along = jumps.map(({ flat }) => {
+        const ends = [0];
+        for (const [x0, y0, x1, y1] of flat)
+            ends.push(ends.at(-1) + Math.hypot(x1 - x0, y1 - y0));
+        return ends;
+    });
+    let spacing = state.lineSpacing / 100;
+    const counts = () => along.map((ends, i) => Math.max(drawn[i].curve.closed ? 4 : 2, Math.ceil(ends.at(-1) / spacing - 1e-9)));
+    while (spacing < 10 && counts().reduce((sum, count) => sum + count, 0) > LINE_MOST)
+        spacing *= 1.1;
+    const count = counts(), found = [];
+    for (let i = jumps.length - 1; i >= 0; --i) {
+        const ends = along[i], { flat } = jumps[i], whole = ends.at(-1), gap = whole / count[i], closed = drawn[i].curve.closed;
+        if (!flat.length)
+            continue;
+        const at = Array.from({ length: count[i] }, (_, k) => (k + 0.5) * gap);
+        if (!closed)
+            at.splice(0, count[i], 0.02 * gap, 0.2 * gap, ...at, whole - 0.2 * gap, whole - 0.02 * gap);
+        const pointAt = distance => {
+            const wrapped = closed ? (distance + whole) % whole : clamp(distance, 0, whole);
+            const piece = clamp(ends.findIndex(end => end > wrapped) - 1, 0, flat.length - 1) || (wrapped >= whole ? flat.length - 1 : 0);
+            const [x0, y0, x1, y1] = flat[piece], t = clamp((wrapped - ends[piece]) / (ends[piece + 1] - ends[piece]), 0.02, 0.98);
+            return { piece, at: [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t] };
+        };
+        at.forEach((distance, k) => {
+            const { piece, at: point } = pointAt(distance);
+            if (found.some(other => other.group !== i && Math.hypot(other.at[0] - point[0], other.at[1] - point[1]) < 0.4 * spacing))
+                return;
+            // Its stretch: halfway to the places on either side of it.
+            const before = k ? (distance - at[k - 1]) / 2 : closed ? gap / 2 : distance, after = k < at.length - 1 ? (at[k + 1] - distance) / 2 : closed ? gap / 2 : whole - distance;
+            const from = pointAt(distance - before).at, to = pointAt(distance + after).at;
+            found.push({
+                p: [point[0] / sx, point[1] / sy], at: point, piece, spread: 0, group: i, strength: jumps[i].strength, count: (before + after) / spacing,
+                from, to, reach: [(to[0] - from[0]) / 2, (to[1] - from[1]) / 2],
+            });
+        });
+    }
+    const crossings = crossingsOf(jumps);
+    for (const place of found) {
+        place.crossing = Math.min(Infinity, ...crossings.filter(({ curves }) => curves.includes(place.group)).map(({ at }) => Math.hypot(at[0] - place.at[0], at[1] - place.at[1])));
+        place.turns = jumps.map((curve, i) => curveTurn(curve, place.at, i === place.group ? place.piece : -1));
+    }
+    // Each curve's middle, of the places that are left, for where its stops are.
+    const middles = jumps.map((_, i) => {
+        const own = found.filter(place => place.group === i);
+        return own.length ? own[own.length >> 1].p : pieces(drawn[i].curve)[0].slice(0, 2);
+    });
+    const places = found.map(({ at, piece, ...place }) => {
+        const { left, right, strength } = jumps[place.group], mix = [[left, strength / 2], [right, strength / 2]];
+        if (strength >= 1)
+            return { ...place, mix };
+        const others = othersAt(at, place.group, found, jumps);
+        const without = (others.length ? others : [[left, 0.5], [right, 0.5]]).map(([stop, share]) => [stop, share * (1 - strength)]);
+        return { ...place, mix: [...mix, ...without], without };
+    });
+    return { places, jumps, middles, drawn: drawn.map(({ index }) => index) };
+}
+
+// Where two of the curves cross.
+function crossingsOf(jumps) {
+    const found = [];
+    for (let i = 0; i < jumps.length; ++i) {
+        for (let j = i + 1; j < jumps.length; ++j) {
+            for (const [ax, ay, bx, by] of jumps[i].flat) {
+                for (const [cx, cy, dx, dy] of jumps[j].flat) {
+                    const ux = bx - ax, uy = by - ay, vx = dx - cx, vy = dy - cy, across = ux * vy - uy * vx;
+                    if (Math.abs(across) < 1e-12)
+                        continue;
+                    const s = ((cx - ax) * vy - (cy - ay) * vx) / across, t = ((cx - ax) * uy - (cy - ay) * ux) / across;
+                    if (s >= 0 && s <= 1 && t >= 0 && t <= 1)
+                        found.push({ curves: [i, j], at: [ax + s * ux, ay + s * uy] });
+                }
+            }
+        }
+    }
+    return found;
+}
+
+// What a weak curve gives way to at one of its places: the average of the other curves there, by one over the square of
+// how far their places are, each split between its sides as the averages have it.
+function othersAt(at, group, places, jumps) {
+    const mix = [];
+    let total = 0;
+    jumps.forEach((curve, i) => {
+        if (i === group)
+            return;
+        let share = 0, off = 0, near = 0;
+        for (const place of places) {
+            if (place.group !== i)
+                continue;
+            const square = Math.max((place.at[0] - at[0]) ** 2 + (place.at[1] - at[1]) ** 2, 1e-10), by = square ** -1.5;
+            share += place.count * place.strength / square;
+            off += by * place.turns[i];
+            near += by;
+        }
+        if (!share)
+            return;
+        const left = clamp(0.5 + curveTurn(curve, at) - off / near, 0, 1);
+        mix.push([curve.left, share * left], [curve.right, share * (1 - left)]);
+        total += share;
+    });
+    return mix.map(([stop, share]) => [stop, share / total]);
+}
+
+__MODELS_STATE__
+__MODELS_MODELS__
 // The gradient as MeshShader2's renderer takes it: each piece of each curve a segment with its two sides' colors,
 // and each curve's own pieces, so it knows where open ends are.
 //
@@ -448,7 +599,11 @@ function offsetPieces(flat, distance, closed) {
 //
 // A blurred curve is two one-sided copies of it
 // instead, each holding one side's color, moved apart by the blur, so the solve fills the band between them.
-function gradientData(model, influence = false) {
+//
+// The models with no grid are drawn by their own renderers, and have the segments for what's held and for the strips
+// along the jumps.
+function gradientData(model, part = false) {
+    const influence = part === true;
     const segments = [], strengths = [], lines = [], colors = [];
     // `kind` is 0 for one color, 1 for a color each side held across a band, 2 for a tear, 3 for a flat tear.
     const add = (flat, left, right, kind, strength, closed) => {
@@ -474,14 +629,22 @@ function gradientData(model, influence = false) {
             add(offsetPieces(flat, distance, curve.closed), left, left, 0, strength, curve.closed);
             add(offsetPieces(flat, -distance, curve.closed), right, right, 0, strength, curve.closed);
         } else {
-            add(flat, left, right, curve.free ? 2 : model === "harmonic" ? 1 : 3, strength, curve.closed);
+            add(flat, left, right, curve.free || !usesGrid(model) ? 2 : model === "harmonic" ? 1 : 3, strength, curve.closed);
         }
     }
     const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
-    return {
+    const data = {
         space: influence ? spaceIndex("srgb-linear") : spaceIndex(state.space), resolution: solveResolution(), model,
         isEmpty: !segments.length, average, points: [], segments, strengths, lines,
         hasTwoSidedLines: segments.some((_, i) => i % 23 === 22 && segments[i] !== 0), isOpaque: colors.every(c => c[3] >= 1),
+    };
+    if (usesGrid(model))
+        return data;
+    const own = pointGradient(model, part);
+    return {
+        ...own, points: [], segments, strengths, lines, hasTwoSidedLines: data.hasTwoSidedLines,
+        // Territories have no jumps of the curves' own to draw strips along.
+        ...(part === "picture" ? { segments: segments.map((v, i) => i % 23 === 22 ? 0 : v), hasTwoSidedLines: false } : {}),
     };
 }
 
@@ -503,19 +666,70 @@ const MODEL_ABOUT = {
         source: "Orzan et al., <a href=\"https://inria.hal.science/inria-00274768\" target=\"_blank\" rel=\"noopener\">“Diffusion Curves: A Vector Representation for Smooth-Shaded Images”</a> (2008, <a href=\"https://doi.org/10.1145/1399504.1360691\" target=\"_blank\" rel=\"noopener\">DOI</a>). Colors spread out from curves, each side its own color, and are blurred across them where they ask for it.",
         spec: "As for the biharmonic model. A membrane can't be held by a curve of no width, so a spec would have to give curves one.",
     },
+    spline: {
+        note: "A stiff sheet over an endless plane, held at places along each curve, with each curve's jump added to it. The jump is the angle the curve takes up as seen from each point, times the difference between its two colors: it's exactly the jump along the curve, smooth everywhere else, and fades from one side to the other around an open end. The sheet has only what's left to do, which is smooth. Strength mixes a curve's colors with an average of the other curves' where it is, and blur rounds the jump off. Flat and Smooth make no difference: the slope is always free.",
+        pros: ["A formula, so engines could match", "The jump is exact at any size, with no grid", "No bands and no edges to choose"],
+        cons: ["Overshoots, far where curves cross", "Runs away past the curves", "Every curve affects the whole box: a closed one doesn't shut out what's outside it", "Cost grows with how long and how curved the curves are"],
+        source: "Duchon's thin plate splines (1977). The angle a curve takes up is potential theory's double layer. Sun et al., <a href=\"https://doi.org/10.1145/2185520.2185570\" target=\"_blank\" rel=\"noopener\">“Diffusion Curve Textures for Resolution Independent Texture Mapping”</a> (2012), draw the harmonic model from integrals along the curves too.",
+        spec: "A spec would define the formula, how far apart the places along a curve are, or the limit as they close up, and what's done where curves cross.",
+    },
+    series: {
+        note: "The same stiff sheet and jumps as the thin plate spline, but the sheet is in a box whose edges are mirrors, so it's a small table of cosines. The jumps aren't mirrored, so the two together don't meet the box's edges quite flat.",
+        pros: ["A formula, with a small table", "Stays bounded near the box's edges", "The jump is exact at any size"],
+        cons: ["Overshoots, far where curves cross", "Depends on the box", "What's held of a curve stops at the box's edge"],
+        source: "Navier's double series for a plate (1820), with cosines for edges that stay flat, and the jumps as in the thin plate spline.",
+        spec: "As for the thin plate spline, and that the box's edges are mirrors.",
+    },
+    average: {
+        note: "Each point's color is the average of the curves' colors, each weighted by one over its distance, raised to a power. A curve gives the color of the side it's seen from, all of it beside the curve, and a mix of both past an open end. That comes from the angle the curve takes up as seen from the point.",
+        pros: ["Never overshoots", "Nothing to solve", "Doesn't depend on the box"],
+        cons: ["A curve's color leaks past the curves in front of it, even out of a closed one", "Gray and flat between curves", "Cost grows with how long and how curved the curves are"],
+        source: "Shepard, <a href=\"https://doi.org/10.1145/800186.810616\" target=\"_blank\" rel=\"noopener\">“A two-dimensional interpolation function for irregularly-spaced data”</a> (1968), from curves in place of points.",
+        spec: "A spec would define the formula, the power, and how a curve is divided between its sides.",
+    },
+    shadowed: {
+        note: "The weighted average, looking out from each point in 32 directions. In each, the nearer curves hide the ones behind them, so a closed curve keeps its color in and the others' out. A curve gives the color of the side it's seen from, as in the weighted average.",
+        pros: ["Never overshoots", "Nothing to solve, so it's a shader and nothing else", "Curves stop colors, as they do in the harmonic grid", "Doesn't depend on the box"],
+        cons: ["Level along every curve", "Two numbers were chosen by measuring, for points and not for curves", "Cost grows with how long and how curved the curves are"],
+        source: "Made here, from Shepard's average (1968) and the Voronoi cell a point would have among the places.",
+        spec: "A spec would give the formula, its two numbers, how a curve is divided between its sides, and whether the directions are a count or an integral.",
+    },
+    definition: {
+        note: "Of the sheets that, with the curves' jumps added, have the curves' colors along them and are a mix of the curves' colors everywhere else, the one that bends and stretches least. It's the thin plate spline with a tension of 1 in the box's shorter side, and points added that push it back in where it would leave. Numbers says how many, and whether it finished.",
+        pros: ["Never overshoots, to a tolerance", "Smooth but for the jumps", "The jump is exact at any size"],
+        cons: ["The most to solve, and slow where curves cross", "Where curves cross it may not finish, and can go a little past", "Every curve affects the whole box"],
+        source: "Duchon's thin plate splines (1977) and Franke's splines in tension (1985), with the bounds added as in shape-constrained smoothing.",
+        spec: "A spec would give the sentence, the tension, and how close to it an engine has to come.",
+    },
+    standin: {
+        note: "Each point's color is the mix of places along the curves that best stands in for it: near ones count more, and places near each other count as about one. It takes at most about 72 places in all, at least 4 on each curve, so with many long curves they're only roughly followed. A curve gives the color of the side it's seen from.",
+        pros: ["Never overshoots", "Nothing to solve ahead of drawing", "Doesn't depend on the box"],
+        cons: ["The slowest to draw, so it's drawn from the grid", "With few places on each of many curves, colors can leak between them", "Three numbers were chosen by measuring, for points and not for curves"],
+        source: "Made here, from three known parts: kriging with weights kept from going under 0, maximum-entropy approximants, and the energy distance between a point and a set of samples.",
+        spec: "A spec would give what's made least, its three numbers, and where along a curve its places are.",
+    },
+    bounded: {
+        note: "Each side of each curve has a share of every point: all of it beside the curve, none beside the others, never less than none, and all of them adding up to 1. Of all the shares like that, these bend least together, with the curves' jumps taken out. The colors are mixed by the shares, so a new color is only another mix. Moving a curve solves them again, a few milliseconds at a time: the gradient settles as you watch. It has at most 32 cosines each way.",
+        pros: ["Never overshoots", "Colors change without a solve", "The jump is exact at any size"],
+        cons: ["A solve with two sheets for each curve whenever one moves", "Curves close together or crossing are only roughly held: the table is too coarse", "Depends on the box, whose edges are mirrors"],
+        source: "Jacobson, Baran, Popović and Sorkine, “Bounded Biharmonic Weights for Real-Time Deformation” (2011), whose weights move the parts of a drawing with its handles. Here they mix colors.",
+        spec: "A spec would give what the shares have to be, the box's edges, and how close an engine has to come.",
+    },
 };
 
 // MARK: - View notes
 
 const VIEW_NOTES = {
     gradient: "The gradient each model draws from the same curves.",
-    holds: "Every texel of the grid is worked out from the texels the curves hold, shown here in the colors they're held to, over the faded gradient. A curve holds a band 1% of the box's shorter side either side of it, each side its own color. Below 100% strength, the harmonic model holds its texels only in part, so the colors around them bleed in, and the biharmonic model holds them fully, at a mix of the curve's colors and the gradient's without it. A blurred curve is held as two one-sided copies, moved apart by the blur, and the solve fills the band between them. Set Grid to 128 to see the texels.",
+    holds: "Every texel of the grid is worked out from the texels the curves hold, shown here in the colors they're held to, over the faded gradient. A curve holds a band 1% of the box's shorter side either side of it, each side its own color. Below 100% strength, the harmonic model holds its texels only in part, so the colors around them bleed in, and the biharmonic model holds them fully, at a mix of the curve's colors and the gradient's without it. A blurred curve is held as two one-sided copies, moved apart by the blur, and the solve fills the band between them. The models with no grid are held at places on the curves themselves, which Places along the curves shows, and the texels here are only where the curves are. Set Grid to 128 to see the texels.",
     gamut: "Hatching marks where the solved colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to. The biharmonic model keeps the slope smooth through each curve, so past a jump it keeps going, and overshoots. In oklab, a mix of two colors inside sRGB can also fall outside it, in either model.",
     isolines: "Lines of equal lightness, every 0.025 of Oklab L. The harmonic model is a membrane: its lines bunch up at the curves and kink where they end, since it's continuous there but not smooth. The biharmonic model is a stiff sheet: its lines bend smoothly around a curve's end, since its slope is continuous too.",
-    influence: "Each model mixes the curves' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected curve's weight, both its sides together: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's stays between 0 and 1. The biharmonic model's goes past them beside the curve, where it overshoots.",
-    difference: "White where the two models agree, purple where they differ, darkest at a difference of 0.15 in Oklab (ΔE OK) or more. Both boxes show the same difference.",
+    influence: "Each model mixes the curves' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected curve's weight, both its sides together: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's stays between 0 and 1. The biharmonic model's goes past them beside the curve, where it overshoots. So do the thin plate spline's and the series'. The bounded spline's is shown as it is before it's held, since how much each curve counts then depends on the colors.",
+    difference: "White where a box's model agrees with the first other box's, purple where they differ, darkest at a difference of 0.15 in Oklab (ΔE OK) or more.",
     level: "The solve runs on a pyramid of grids, each half the size of the one above it. The coarsest is solved outright, and each finer level starts from the one below, scaled up, so it only has to fix the detail. This shows one level's texels as they are, unfiltered, with the texels the curves hold marked. Level 0 is the finest, the one that's drawn.",
-    relaxation: "The harmonic model's finest grid, started from the curves' average color and relaxed without the pyramid: each step moves every texel toward the average of its four neighbors. A color moves out from the curves at most a texel a step, and more slowly the further it's gone: twice as far takes about four times the steps, so a fine grid would take hundreds of thousands to settle. That's why the solve starts coarse. The biharmonic box shows its gradient.",
+    relaxation: "The harmonic model's finest grid, started from the curves' average color and relaxed without the pyramid: each step moves every texel toward the average of its four neighbors. A color moves out from the curves at most a texel a step, and more slowly the further it's gone: twice as far takes about four times the steps, so a fine grid would take hundreds of thousands to settle. That's why the solve starts coarse. The other boxes show their gradients.",
+    territory: "For the averages and the bounded biharmonic, which give each side of each curve a share of every point: the color of the side with the most, fainter the less that is, with a dark line where another has nearly as much. The other boxes show their gradients.",
+    unheld: "The bounded spline's sheet, with the jumps, before any point is added to hold it within the curves' colors. The other boxes show their gradients.",
 };
 
 // MARK: - Overlay
@@ -570,6 +784,18 @@ function drawOverlay(view, dpr) {
     const toPixels = ([x, y]) => [x * size[0], y * size[1]];
     if (state.crossSection)
         drawSection(ctx, toPixels);
+    if (state.linePlaces && !usesGrid(view.model)) {
+        const places = view.model === "standin" ? fewerPlaces() : heldPlaces();
+        for (const place of places.filter(place => place)) {
+            ctx.beginPath();
+            ctx.arc(...toPixels(place.p), 2.5, 0, 2 * Math.PI);
+            ctx.fillStyle = "#fff";
+            ctx.fill();
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = "rgba(0, 0, 0, 0.7)";
+            ctx.stroke();
+        }
+    }
     if (!state.showCurves)
         return;
     state.curves.forEach((curve, index) => {
@@ -1157,8 +1383,60 @@ $("swapNewColors").addEventListener("click", () => {
 
 // MARK: - Controls
 
+// The settings that are a number or a word in a menu, and which models each is for.
+const isSheet = model => model === "spline" || model === "series";
+const MODEL_SETTINGS = {
+    splineDrawing: model => !usesGrid(model),
+    lineSpacing: model => !usesGrid(model),
+    cosines: model => model === "series" || model === "bounded",
+    limit: isSheet,
+    tension: model => isSheet(model) || model === "bounded",
+    power: model => model === "average",
+    ...Object.fromEntries(Object.entries(MIX_OPTIONS).map(([name, option]) => [name, model => model === option.model])),
+};
+for (const id of Object.keys(MODEL_SETTINGS)) {
+    $(id).addEventListener("change", () => {
+        state[id] = typeof state[id] === "number" ? Number($(id).value) : $(id).value;
+        changed();
+    });
+}
+$("linePlaces").addEventListener("change", () => {
+    state.linePlaces = $("linePlaces").checked;
+    changed();
+});
+
+function updateModelControls() {
+    for (const [id, uses] of Object.entries(MODEL_SETTINGS)) {
+        $(id).value = String(state[id]);
+        $(`${id}Row`).hidden = !state.models.some(uses);
+    }
+    $("linePlaces").checked = state.linePlaces;
+    $("splineHeading").hidden = $("linePlacesRow").hidden = state.models.every(usesGrid);
+    $("gridHeading").hidden = $("splineHeading").hidden;
+}
+
+EXTRA.viewAvailable = name => name === "territory" ? state.models.some(mixesByShares) && heldJumps().length > 0
+    : name === "unheld" ? state.models.includes("definition") : undefined;
+EXTRA.pictureShown = view => state.view === "territory" && mixesByShares(view.model);
+EXTRA.numbers = view => {
+    if (usesGrid(view.model) || !heldPlaces().length)
+        return "";
+    const places = view.model === "standin" ? fewerPlaces().filter(place => place).length : heldPlaces().length;
+    let text = ` Held at ${places} places along the curves.`;
+    if (view.model === "definition" && state.view !== "unheld") {
+        const within = currentSpline("definition").within;
+        text += within?.added ? ` ${within.added} added point${within.added === 1 ? "" : "s"} keep it within the curves' colors, found in ${within.rounds} rounds${within.finished ? "" : ", and stopped there before it was done"}.` : " No point had to be added to keep it within the curves' colors.";
+    }
+    if (view.model === "bounded") {
+        const { N, count, steps, settled } = boundedShares();
+        text += ` ${count} shares, each a table of ${N} by ${N} cosines: ${steps} steps since a curve last moved, ${settled ? (steps >= BOUNDED_MOST_STEPS ? "and stopped there" : "and settled") : "still settling"}.`;
+    }
+    return text;
+};
+
 function updateControls() {
     updateCommonControls();
+    updateModelControls();
     $("showCurves").checked = state.showCurves;
     for (const button of document.querySelectorAll("#toolbar button[data-tool]"))
         button.setAttribute("aria-pressed", String(button.dataset.tool === tool));
@@ -1387,7 +1665,8 @@ function curveText(curve) {
 }
 
 function cssText() {
-    const prelude = [state.models.length === 1 && state.models[0] === "harmonic" ? "harmonic" : "", `in ${state.space}`].filter(Boolean).join(" ");
+    // The model is the first of the boxes shown, and the biharmonic grid's is the one it is if it's not said.
+    const model = state.models[0], prelude = [model === "biharmonic" ? "" : modelCSS(model), `in ${state.space}`].filter(Boolean).join(" ");
     const lines = [prelude, ...state.curves.map(curveText)];
     return `background-image: diffusion-gradient(${lines.join(",\n    ")});`;
 }

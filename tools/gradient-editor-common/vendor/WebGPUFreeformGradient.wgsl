@@ -1574,7 +1574,7 @@ fn bhCorrectGalerkin(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // The coarsest level's matrix, inverted by Gauss–Jordan elimination, without
-// pivoting, since it is symmetric positive definite. One workgroup, each
+// pivoting, since it is symmetric positive semidefinite. One workgroup, each
 // thread keeping the same entries throughout, every 256th; the result the
 // same whatever the number of threads.
 const coarsestTexels = 64;
@@ -1623,7 +1623,10 @@ fn bhCoarsestInverse(@builtin(local_invocation_index) lane: u32) {
     workgroupBarrier();
 
     for (var k = 0; k < n; k++) {
-        let reciprocal = 1.0 / inverseMatrix[k * coarsestTexels + k];
+        // Where most of a grid is held, what's left of two texels here can be the same few texels, and a texel that
+        // says nothing the ones before it don't has a pivot of 0, or of rounding. It's left out, with no correction.
+        let pivot = inverseMatrix[k * coarsestTexels + k];
+        let reciprocal = select(0.0, 1.0 / pivot, pivot > 1e-6);
         var values: array<f32, inversePerThread>;
         for (var t = 0; t < inversePerThread; t++) {
             let e = i32(lane) + inverseThreads * t;

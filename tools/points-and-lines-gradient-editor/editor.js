@@ -366,6 +366,10 @@ const LINE_MOST = 160;
 //
 // In an average, a line counts for as much as its stops would alone, spread evenly along it.
 let placed = null;
+const colorStops = () => state.stops;
+const isChosen = index => index === selection;
+// No curve here has a color on each side.
+const heldJumps = () => null;
 function heldPlaces() {
     const key = JSON.stringify([state.stops, state.lines, state.width, state.height, state.lineSpacing]);
     if (placed?.key !== key)

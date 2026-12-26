@@ -1,12 +1,66 @@
 {
     "TITLE": "Diffusion Gradient Editor",
+    "MODELS": [
+        [
+            "biharmonic",
+            "Biharmonic grid",
+            "BIHARMONIC_NOTE"
+        ],
+        [
+            "harmonic",
+            "Harmonic grid",
+            "HARMONIC_NOTE"
+        ],
+        [
+            "spline",
+            "Thin plate spline",
+            "SPLINE_NOTE"
+        ],
+        [
+            "series",
+            "Biharmonic series",
+            "SERIES_NOTE"
+        ],
+        [
+            "average",
+            "Weighted average",
+            "AVERAGE_NOTE"
+        ],
+        [
+            "shadowed",
+            "Shadowed average",
+            "SHADOWED_NOTE"
+        ],
+        [
+            "definition",
+            "Bounded spline",
+            "DEFINITION_NOTE"
+        ],
+        [
+            "standin",
+            "Balanced average",
+            "STANDIN_NOTE"
+        ],
+        [
+            "bounded",
+            "Bounded biharmonic",
+            "BOUNDED_NOTE"
+        ]
+    ],
     "SHOW_ID": "showCurves",
     "SHOW_LABEL": "Show the curves",
     "BIHARMONIC_NOTE": "A stiff sheet held along the curves: smooth everywhere, as in Finch et al.'s freeform vector graphics.",
     "HARMONIC_NOTE": "A stretched membrane held along the curves: never overshoots, as in Orzan et al.'s diffusion curves.",
     "HOLDERS": "curves",
-    "SHEET_NOTE": "One component as a height over the box. The harmonic model is a membrane, stretched between the curves that hold it: it's creased along them and peaked at their ends. The biharmonic model is a stiff sheet that bends smoothly through them, and past a jump it keeps going, above 1 or below 0. Drag to turn it.",
+    "SHEET_NOTE": "One component as a height over the box. The harmonic grid is a membrane, stretched between the curves that hold it: it's creased along them and peaked at their ends. The biharmonic grid is a stiff sheet that bends smoothly through them, and past a jump it keeps going, above 1 or below 0. The thin plate spline and the series are sheets with a cut along each curve. The averages and the bounded models are never above the highest color or below the lowest. Drag to turn it.",
     "CSS_INTRO": "A made-up <code>diffusion-gradient()</code>: each curve is a CSS shape, followed by its colors, strength and blur.",
-    "CSS_GRAMMAR": "Each curve is circle(), ellipse(), or shape() for lines, arcs, turned ellipses and paths, then left and right colors, or inside and outside, then strength and blur unless they're 100% and 0, then free if its slope is free. The biharmonic model is the default; harmonic picks the other one.",
-    "ITEM": "curve"
+    "CSS_GRAMMAR": "Each curve is circle(), ellipse(), or shape() for lines, arcs, turned ellipses and paths, then left and right colors, or inside and outside, then strength and blur unless they're 100% and 0, then free if its slope is free. The model comes first, with its settings, unless it's the biharmonic grid.",
+    "ITEM": "curve",
+    "SPLINE_NOTE": "A stiff sheet over the whole plane, held along the curves, plus each curve's jump: a formula, with no grid and no edges.",
+    "SERIES_NOTE": "The same stiff sheet in a box whose edges are mirrors, as a small table of cosines, plus each curve's jump.",
+    "AVERAGE_NOTE": "An average of the curves' colors, each weighted by how near the curve is, on the side it's seen from. It can't overshoot, but curves show through one another.",
+    "SHADOWED_NOTE": "The weighted average looking out from each point, where in every direction the nearer curves hide the ones behind them. It can't overshoot, and has nothing to solve.",
+    "DEFINITION_NOTE": "The sheet that bends and stretches least of those that, with the jumps, stay a mix of the curves' colors. It can't overshoot.",
+    "STANDIN_NOTE": "The mix of curves that best stands in for each point: a curve counts by how near it is, and places near each other count as one. It can't overshoot.",
+    "BOUNDED_NOTE": "A share of every point for each side of each curve, never under 0 and adding up to 1, bending as little as they can. It can't overshoot, but it has to be solved when a curve moves."
 }

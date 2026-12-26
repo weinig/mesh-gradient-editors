@@ -1,0 +1,120 @@
+            <h3 id="splineHeading" title="These change the models that don't need the grid. Each says which it's for.">Models with no grid</h3>
+            <div id="splineDrawingRow" class="row" title="How the models with no grid are drawn: worked out at every pixel, or at each texel of the grid and filtered up to the box, as the grids are. The balanced average is always drawn from the grid when it has more than 16 places.">
+                <label for="splineDrawing">Drawn</label>
+                <select id="splineDrawing">
+                    <option value="pixel">At every pixel</option>
+                    <option value="grid">From the grid</option>
+                </select>
+            </div>
+            <div id="lineSpacingRow" class="row" title="How far apart the places along a curve are, in percent of the box's shorter side. The models with no grid are held at places, so a curve is a row of them. There are at most 160.">
+                <label for="lineSpacing">Along curves</label>
+                <select id="lineSpacing">
+                    <option value="2">A place every 2%</option>
+                    <option value="3">A place every 3%</option>
+                    <option value="4">A place every 4%</option>
+                    <option value="6">A place every 6%</option>
+                    <option value="8">A place every 8%</option>
+                    <option value="12">A place every 12%</option>
+                </select>
+            </div>
+            <div id="cosinesRow" class="row" title="How many cosines the table has each way. The jumps aren't in the table, so it only has to draw what's smooth.">
+                <label for="cosines">Cosines</label>
+                <select id="cosines">
+                    <option value="8">8 × 8</option>
+                    <option value="16">16 × 16</option>
+                    <option value="32">32 × 32</option>
+                    <option value="64">64 × 64</option>
+                </select>
+                <span class="note">series, and bounded up to 32</span>
+            </div>
+            <div id="limitRow" class="row" title="What's done where the thin plate spline or the series goes past the curves' colors: nothing, each component cut off at the end of its range, or bent so that it gets there level.">
+                <label for="limit">Past the colors</label>
+                <select id="limit">
+                    <option value="none">Left as it is</option>
+                    <option value="clamp">Clamped</option>
+                    <option value="ease">Eased in</option>
+                </select>
+                <span class="note">spline and series</span>
+            </div>
+            <div id="tensionRow" class="row" title="How much the sheet is also a stretched skin. Nearer a curve than the box's shorter side over this number it's as stiff as with none; further away it's the harmonic model's skin. More tension overshoots less.">
+                <label for="tension">Tension</label>
+                <select id="tension">
+                    <option value="0">None</option>
+                    <option>1</option>
+                    <option>2</option>
+                    <option>3</option>
+                    <option>4</option>
+                    <option>5</option>
+                    <option>6</option>
+                    <option>8</option>
+                    <option>12</option>
+                    <option>16</option>
+                    <option>24</option>
+                    <option>32</option>
+                    <option>64</option>
+                </select>
+                <span class="note">spline, series and bounded</span>
+            </div>
+            <div id="powerRow" class="row" title="The power each curve's distance is raised to. The higher it is, the more a point takes from the curve nearest to it.">
+                <label for="power">Average by</label>
+                <select id="power">
+                    <option value="1">1 / distance</option>
+                    <option value="2">1 / distance²</option>
+                    <option value="3">1 / distance³</option>
+                    <option value="4">1 / distance⁴</option>
+                </select>
+            </div>
+            <div id="shadowSharpnessRow" class="row" title="How sharply a nearer curve hides one behind it, or beside it.">
+                <label for="shadowSharpness">Curves hide</label>
+                <select id="shadowSharpness">
+                    <option value="2">Softly</option>
+                    <option value="4">A little softly</option>
+                    <option value="8">Sharply</option>
+                    <option value="16">Very sharply</option>
+                </select>
+                <span class="note">shadowed average</span>
+            </div>
+            <div id="shadowFalloffRow" class="row" title="How fast a curve's color falls away with distance.">
+                <label for="shadowFalloff">Falls away by</label>
+                <select id="shadowFalloff">
+                    <option value="1">1 / distance</option>
+                    <option value="1.5">1 / dist.^1.5</option>
+                    <option value="2">1 / distance²</option>
+                    <option value="3">1 / distance³</option>
+                </select>
+                <span class="note">shadowed average</span>
+            </div>
+            <div id="shadowDirectionsRow" class="row" title="How many directions each point looks in. With few, rays show around the curves.">
+                <label for="shadowDirections">Looks in</label>
+                <select id="shadowDirections">
+                    <option value="8">8 directions</option>
+                    <option value="16">16 directions</option>
+                    <option value="32">32 directions</option>
+                    <option value="64">64 directions</option>
+                </select>
+                <span class="note">shadowed average</span>
+            </div>
+            <div id="standBlendRow" class="row" title="How much of the plain weighted average is in the mix. With a lot, curves behind others show through again.">
+                <label for="standBlend">Average in it</label>
+                <select id="standBlend">
+                    <option value="0.05">Very little</option>
+                    <option value="0.1">Little</option>
+                    <option value="0.2">Some</option>
+                    <option value="0.5">More</option>
+                    <option value="1">A lot</option>
+                    <option value="3">Nearly all</option>
+                </select>
+                <span class="note">balanced average</span>
+            </div>
+            <div id="standReachRow" class="row" title="The power a distance counts by when judging how well the curves stand in for a point.">
+                <label for="standReach">Distance</label>
+                <select id="standReach">
+                    <option value="0.8">to the power 0.8</option>
+                    <option value="1">to the power 1</option>
+                    <option value="1.2">to the power 1.2</option>
+                    <option value="1.5">to the power 1.5</option>
+                    <option value="1.8">to the power 1.8</option>
+                </select>
+                <span class="note">balanced average</span>
+            </div>
+            <h3 id="gridHeading">Grids</h3>

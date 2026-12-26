@@ -258,7 +258,6 @@ function drawMirrors(ctx, size) {
 }
 
 // Whether a box's model has a use for a stop's spread.
-const takesDiscs = model => model === "series" || model === "spline" || model === "bounded";
 const hasSpread = view => view.model === "biharmonic" || view.model === "harmonic" || (takesDiscs(view.model) && state.seriesStops === "disc");
 
 // Whether a later stop is in a stop's place, and is the one the averages use there.

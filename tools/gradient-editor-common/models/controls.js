@@ -69,7 +69,6 @@ for (const view of views) {
 
 // The boxes a setting changes, by its control, which are outlined while the pointer is over the setting or the
 // keyboard is in it. A formula's box only has a use for the grid when it's drawn from it.
-const usesGrid = model => model === "biharmonic" || model === "harmonic";
 const drawnFromGrid = model => usesGrid(model) || !views.find(view => view.model === model).renderer?.gradient?.perPixel;
 const hasBox = model => model === "series" || model === "bounded";
 const SETTING_MODELS = {

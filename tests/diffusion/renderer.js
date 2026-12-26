@@ -217,3 +217,22 @@ test("a Flat open line draws much the same on every grid", async t => {
     t.below(worst(got[512], got[1024]), 0.05, "512 against 1024");
     t.below(worst(got[256], got[1024]), 0.3, "256 against 1024");
 });
+
+test("the biharmonic solves where most of a coarse grid is held", async t => {
+    // At most of these sizes Blur's circles leave so little of a 20 by 10 grid free that its coarsest one has a texel
+    // that says nothing the others don't.
+    await preset("Blur");
+    const { device, format, constructor: Renderer } = views[0].renderer;
+    for (const [width, height] of [[626, 314], [600, 300], [560, 280], [157, 79], [79, 40]]) {
+        const renderer = new Renderer(device, { shader: SHADER, format });
+        renderer.setGradient({ ...gradientData("biharmonic"), resolution: 1024 });
+        const texture = device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+        const encoder = device.createCommandEncoder();
+        renderer.encode(encoder, texture.createView(), width, height);
+        device.queue.submit([encoder.finish()]);
+        const { first, last } = await renderer.convergence();
+        t.ok([...first, ...last].every(Number.isFinite) && last[0] < 1e-6 * first[0], `${width} by ${height}: from ${first} to ${last}`);
+        texture.destroy();
+        renderer.destroy();
+    }
+});

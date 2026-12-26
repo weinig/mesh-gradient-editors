@@ -413,6 +413,10 @@ function presetState(index) {
 
 // What holds the models: the stops, each at its point.
 const heldPlaces = () => state.stops;
+const colorStops = () => state.stops;
+const isChosen = index => index === selection;
+// No curve here has a color on each side.
+const heldJumps = () => null;
 
 __MODELS_STATE__
 __MODELS_MODELS__

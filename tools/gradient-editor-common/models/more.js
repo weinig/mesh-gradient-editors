@@ -547,11 +547,3 @@ EXTRA.sample = (view, p) => {
     const shares = sharesAt(view.model, p);
     return shares ? [`Each stop's share: ${shares.map((share, i) => `${i + 1}: ${Math.round(share * 100)}%`).join(", ")}`] : [];
 };
-
-// A model's name in made-up CSS, with its settings. The series' tension is made up too: a number after the model.
-function modelCSS(model) {
-    return ({ series: "biharmonic", definition: "bounded-spline", standin: "balanced" }[model] ?? model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "")
-        // The series is solved within the stops' colors component by component either way.
-        + (model === "spline" || model === "series" ? { none: "", clamp: " clamped", ease: " eased", within: " within", hull: model === "spline" ? " within-hull" : " within" }[state.limit] : "")
-        + ((model === "series" || model === "bounded") && state.outside === "grow" ? " grow" : "");
-}
