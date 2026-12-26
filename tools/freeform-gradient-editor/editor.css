@@ -1,21 +1,3 @@
 input.percent { width: 64px; }
-#splineDrawing { min-width: 0; flex: 1; }
 /* A stop can be outside the box, so each overlay reaches 28px past it on every side: REACH in editor.js. */
 .stage canvas.overlay { inset: -28px; width: calc(100% + 56px); height: calc(100% + 56px); }
-/* As many boxes to a row as fit at a size worth looking at, and the rest on rows below. */
-#views { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 40px 56px; margin: 28px 28px 0; }
-/* A box's name, with its note behind an info button. They're over the part of the overlay that reaches past the box. */
-.view figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
-.view figcaption .info { position: relative; z-index: 1; margin: -3px 0; }
-.view figcaption .note { flex-basis: 100%; }
-.view .note[hidden] { display: none; }
-/* The boxes that the setting being pointed at changes. */
-.view.affected .stage { outline: 3px solid var(--accent); outline-offset: 2px; }
-/* Help for a setting goes with its row. */
-aside .row + .help { margin: 0 0 10px; }
-aside .row[hidden] + .help { display: none; }
-.view .numbers { white-space: pre-wrap; tab-size: 7; }
-/* How the color at the point under the pointer comes about, under its box. */
-.workings { margin-top: 8px; }
-.workings canvas { display: block; width: 100%; }
-.workings canvas[hidden] { display: none; }

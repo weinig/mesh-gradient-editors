@@ -3,7 +3,9 @@
 # mesh-gradient-editor.html, the parts in this directory, and its own parts in tools/<editor>/: editor.css,
 # editor.html and editor.js, which say where the shared parts go, and words.json, the editor's own words for the
 # shared HTML and, if it has models of its own, its MODELS. An editor can also add to the shared HTML from files in
-# its more/: settings.html, grid.html, edges.html, views.html and visualize.html.
+# its more/: settings.html, grid.html, edges.html, views.html and visualize.html. models/ has the models that the
+# freeform-gradient() and the points and lines editors share, and those files for them, which take along.html and
+# places.html from the editor's more/ in turn.
 import json
 import os
 import re
@@ -95,6 +97,10 @@ def build(parts, output_path, source_path):
     mesh = mesh_parts(source_path)
 
     words = json.loads(read(os.path.join(parts, "words.json")))
+    # The models beside the renderer's two, for an editor that has them: their script, for its __MODELS_NAME__, their
+    # settings and views, unless it has a file of its own for them, and their styles.
+    shared = os.path.join(common, "models")
+    has_models = "MODELS" in words
 
     style = mesh["style"]
     assert style.count("<title>mesh-gradient() Editor</title>") == 1
@@ -114,8 +120,11 @@ def build(parts, output_path, source_path):
         "{{CSS}}": read(os.path.join(common, "css.html")),
     })
     # What the editor adds to the shared HTML, if anything.
-    for marker in sorted(set(re.findall(r"\{\{MORE_(\w+)\}\}", html))):
+    while more := re.search(r"\{\{MORE_(\w+)\}\}", html):
+        marker = more[1]
         path = os.path.join(parts, "more", marker.lower() + ".html")
+        if has_models and not os.path.exists(path):
+            path = os.path.join(shared, marker.lower() + ".html")
         html = html.replace("{{MORE_" + marker + "}}", read(path) if os.path.exists(path) else "")
     html = fill(html, {"{{" + key + "}}": value for key, value in words.items()})
     leftover = re.findall(r"\{\{\w+\}\}", html)
@@ -127,7 +136,10 @@ def build(parts, output_path, source_path):
     assert renderer.count("export class WebGPUFreeformGradientRenderer") == 1
     renderer = renderer.replace("export class WebGPUFreeformGradientRenderer", "class WebGPUFreeformGradientRenderer")
 
-    script = fill(read(os.path.join(parts, "editor.js")), {
+    script = read(os.path.join(parts, "editor.js"))
+    for marker in sorted(set(re.findall(r"__MODELS_([A-Z]+)__", script))):
+        script = script.replace(f"__MODELS_{marker}__\n", read(os.path.join(shared, marker.lower() + ".js")))
+    script = fill(script, {
         "__COMMON_HEAD__": read(os.path.join(common, "head.js")).rstrip("\n"),
         "__COMMON_PAGE__": read(os.path.join(common, "page.js")).rstrip("\n") + "\n",
         "__COMMON_CONTROLS__": read(os.path.join(common, "controls.js")).rstrip("\n"),
@@ -148,7 +160,8 @@ def build(parts, output_path, source_path):
         "__SHADER__": template_literal(read(os.path.join(vendor, "WebGPUFreeformGradient.wgsl"))),
     })
 
-    page = (style.rstrip() + "\n" + read(os.path.join(common, "common.css")) + read(os.path.join(parts, "editor.css"))
+    page = (style.rstrip() + "\n" + read(os.path.join(common, "common.css"))
+            + (read(os.path.join(shared, "models.css")) if has_models else "") + read(os.path.join(parts, "editor.css"))
             + "</style>\n</head>\n" + html + "<script>\n" + script.lstrip("\n"))
     with open(output_path, "w") as file:
         file.write(page)

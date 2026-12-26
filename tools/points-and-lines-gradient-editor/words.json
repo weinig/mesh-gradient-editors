@@ -1,12 +1,20 @@
 {
     "TITLE": "Points and Lines Gradient Editor",
+    "MODELS": [["biharmonic", "Biharmonic grid", "BIHARMONIC_NOTE"], ["harmonic", "Harmonic grid", "HARMONIC_NOTE"], ["spline", "Thin plate spline", "SPLINE_NOTE"], ["series", "Biharmonic series", "SERIES_NOTE"], ["average", "Weighted average", "AVERAGE_NOTE"], ["shadowed", "Shadowed average", "SHADOWED_NOTE"], ["definition", "Bounded spline", "DEFINITION_NOTE"], ["standin", "Balanced average", "STANDIN_NOTE"], ["bounded", "Bounded biharmonic", "BOUNDED_NOTE"]],
     "SHOW_ID": "showStops",
     "SHOW_LABEL": "Show the stops",
     "BIHARMONIC_NOTE": "A stiff sheet held at the stops: smooth everywhere, overshooting past the stops' colors where it bends, most of all near the edges.",
     "HARMONIC_NOTE": "A stretched membrane held at the stops: never overshoots, but creased at each one.",
     "HOLDERS": "stops",
-    "SHEET_NOTE": "One component as a height over the box. The harmonic model is a membrane pinned at the stops: it rises to a sharp peak or dips to a pit at each point, and is creased along each line. The biharmonic model is a stiff sheet that bends smoothly through them, and past a stop it keeps going, above 1 or below 0. Drag to turn it.",
+    "SHEET_NOTE": "One component as a height over the box. The thin plate spline is a stiff sheet through the stops that runs on past the box. The biharmonic model is the same sheet ending at the box's edges, as a series of cosines or solved on a grid, and the harmonic model is a membrane pinned at the stops: it rises to a sharp peak or dips to a pit at each one. The averages are neither, but like the bounded models they're never above the highest stop or below the lowest. A pin at each stop goes up to its color's height. For the sheets an arrow there shows how hard they're pushed, up in orange or down in blue. Drag to turn it.",
     "CSS_INTRO": "A made-up <code>freeform-gradient()</code> with lines: each point is a color and a position, and each line is <code>line()</code> around its stops.",
-    "CSS_GRAMMAR": "A point is its color and position, then its spread unless it's 0. A line is line() around its stops, with close at the end if it's closed; a stop that joins two lines is in both. A line shaped by hand gives each stop its two handles, as offsets from it. The biharmonic model is the default; harmonic picks the other one.",
-    "ITEM": "stop"
+    "CSS_GRAMMAR": "The model comes first, with its settings, unless it's the biharmonic grid. A point is its color and position, then its spread unless it's 0. A line is line() around its stops, with close at the end if it's closed; a stop that joins two lines is in both. A line shaped by hand gives each stop its two handles, as offsets from it.",
+    "ITEM": "stop",
+    "SPLINE_NOTE": "What WebKit draws from points, with a line as a row of them. A stiff sheet over the whole plane, through every one: a formula, with no grid and no edges.",
+    "SERIES_NOTE": "The same stiff sheet in a box whose edges are mirrors, through every stop exactly: a formula, a small table of cosines, with no grid. It stays within the box and meets each edge flat.",
+    "AVERAGE_NOTE": "An average of the stops' colors, each weighted by how near it is: a formula that can't overshoot, but flat at every stop, with no slope carried past them.",
+    "SHADOWED_NOTE": "The weighted average looking out from each point, where in every direction the nearer stops hide the ones behind them. It can't overshoot, and has nothing to solve.",
+    "DEFINITION_NOTE": "The sheet that bends and stretches least of those whose every color is a mix of the stops'. Smooth at the stops, and it can't overshoot.",
+    "STANDIN_NOTE": "The mix of stops that best stands in for each point: a stop counts by how near it is, and stops near each other count as one. It can't overshoot, and has nothing to solve ahead.",
+    "BOUNDED_NOTE": "A share of every point for each stop, never under 0 and adding up to 1, bending as little as they can. It can't overshoot, but it has to be solved when a stop moves."
 }

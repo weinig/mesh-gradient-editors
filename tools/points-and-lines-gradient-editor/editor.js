@@ -177,6 +177,8 @@ const influenceAvailable = () => selection !== null && !!state.stops[selection];
 const PRESET_KEYS = ["stops", "lines"];
 const TWO_SIDED_LINES = false;
 const DEFAULT_PRESET = 1;
+// The boxes shown to start with: the renderer's own two, and the two new ones that can't overshoot.
+EXTRA.defaultModels = ["biharmonic", "harmonic", "definition", "standin"];
 
 function resetEditing() {
     selection = null;
@@ -230,6 +232,10 @@ function acceptsState(data) {
     }));
     if (!STOP_SIZES.includes(data.stopSize))
         data.stopSize = "disc";
+    if (!LINE_SPACINGS.includes(data.lineSpacing))
+        data.lineSpacing = LINE_SPACING;
+    data.linePlaces = !!data.linePlaces;
+    acceptsModels(data);
     data.lines = data.lines.filter(line => line && Array.isArray(line.stops)).map(line => {
         const stops = line.stops.filter(i => Number.isInteger(i) && index[i] >= 0).map(i => index[i]);
         const offset = v => Array.isArray(v) && v.length === 2 && v.every(finite);
@@ -247,18 +253,15 @@ function presetState(index) {
         ...commonState(),
         showStops: state?.showStops ?? true,
         stopSize: state?.stopSize ?? "disc",
+        lineSpacing: state?.lineSpacing ?? LINE_SPACING,
+        linePlaces: state?.linePlaces ?? false,
+        ...modelsState(),
         ...structuredClone(PRESETS[index].state),
     };
 }
 
 // MARK: - Stops and lines to the renderer
 
-const boxScale = () => {
-    const shorter = Math.min(state.width, state.height);
-    return [state.width / shorter, state.height / shorter];
-};
-
-// The lines each stop is on.
 // The lines each stop is on. A line being drawn isn't one until it has two stops, so its first stop is still a point.
 function linesThrough(index) {
     return state.lines.filter(line => line.stops.length > 1 && line.stops.includes(index));
@@ -349,23 +352,93 @@ function stretchPieces({ bezier: points }) {
     return result;
 }
 
-// How far a stop or line holds its color, in units of the box's shorter side, at a spread of 0: MeshShader2's
-// default point radius.
-const STOP_RADIUS = 0.01;
-// How far a point holds its color at a spread of 100%.
-const FULL_SPREAD = 0.35;
+// The models without a grid hold a color at places, so a line is a row of them: its stops, and others between, each the
+// mix of the two stops it's between that the line has there. They're this far apart, in percent of the box's shorter side.
+const LINE_SPACINGS = [2, 3, 4, 6, 8, 12], LINE_SPACING = 4;
+// The most places there are between stops, whatever the spacing asks for: the solves take the cube of how many there are.
+const LINE_MOST = 160;
 
-// A point holds a disc, which also holds the surface flat there, or with a spread of 0 just the texel it's in, which
-// holds its color and leaves its slope free.
-const STOP_SIZES = ["disc", "texel"];
-const spreadRadius = stop => {
-    const least = state.stopSize === "texel" ? 0 : STOP_RADIUS;
-    return least + (FULL_SPREAD - least) * stop.spread / 100;
-};
+// What holds the models without a grid: the stops, in order, and then the places along the lines.
+//
+// A sheet is held hardest at a line's ends, so the gap beside an open end is split again, and again. Where lines cross,
+// or a line passes a stop that isn't on it, both would hold the sheet to their own color, so close together that it would
+// swing far past either: the later line's places are kept, and a stop's before any line's.
+//
+// In an average, a line counts for as much as its stops would alone, spread evenly along it.
+let placed = null;
+function heldPlaces() {
+    const key = JSON.stringify([state.stops, state.lines, state.width, state.height, state.lineSpacing]);
+    if (placed?.key !== key)
+        placed = { key, places: placesAlong() };
+    return placed.places;
+}
+function placesAlong() {
+    const [sx, sy] = boxScale(), apart = (a, b) => Math.hypot((a[0] - b[0]) * sx, (a[1] - b[1]) * sy);
+    const places = state.stops.map(({ p, spread }) => ({ p, spread }));
+    // Each line's stretches, with how far along each of many short pieces of it is.
+    const lines = state.lines.filter(line => line.stops.length > 1).map(line => ({
+        line, stretches: lineStretches(line).map(stretch => {
+            const along = [{ t: 0, at: 0 }];
+            for (const { ends, t } of stretchPieces(stretch))
+                along.push({ t: t[1], at: along.at(-1).at + apart(ends.slice(0, 2), ends.slice(2)) });
+            return { ...stretch, along, length: along.at(-1).at };
+        }).filter(({ length }) => length > 1e-6),
+    })).filter(({ stretches }) => stretches.length);
+    const parts = spacing => lines.map(({ stretches }) => stretches.map(({ length }) => Math.max(1, Math.ceil(length / spacing - 1e-9))));
+    let spacing = state.lineSpacing / 100;
+    while (spacing < 10 && parts(spacing).flat().reduce((sum, count) => sum + count - 1, 0) > LINE_MOST)
+        spacing *= 1.1;
+    const counts = parts(spacing);
+    // Lines joined at a stop are one group.
+    const groups = lines.map((_, i) => i);
+    lines.forEach(({ line }, i) => lines.slice(0, i).forEach((other, j) => {
+        if (groups[i] !== groups[j] && line.stops.some(stop => other.line.stops.includes(stop))) {
+            const from = groups[i], to = groups[j];
+            groups.forEach((group, k) => groups[k] = group === from ? to : group);
+        }
+    }));
+    const lengths = state.stops.map(() => 0), between = [];
+    for (let i = lines.length - 1; i >= 0; --i) {
+        const { line, stretches } = lines[i], open = !(line.closed && line.stops.length > 2);
+        const whole = stretches.reduce((sum, { length }) => sum + length, 0), per = line.stops.length / whole;
+        stretches.forEach(({ from, to, bezier: curve, along, length }, s) => {
+            const count = counts[i][s], gap = length / count, at = Array.from({ length: count - 1 }, (_, k) => (k + 1) * gap);
+            if (open && s === 0)
+                at.unshift(gap / 4, gap / 2);
+            if (open && s === stretches.length - 1)
+                at.push(length - gap / 2, length - gap / 4);
+            at.sort((a, b) => a - b);
+            const all = [0, ...at, length];
+            lengths[from] += per * (all[1] - all[0]) / 2;
+            lengths[to] += per * (all.at(-1) - all.at(-2)) / 2;
+            at.forEach((distance, k) => {
+                const next = along.findIndex(piece => piece.at >= distance), before = along[next - 1], after = along[next];
+                const t = before.t + (after.t - before.t) * (distance - before.at) / (after.at - before.at), p = bezier(curve, t);
+                const near = 0.4 * Math.min(gap, spacing);
+                if (state.stops.some((stop, j) => j !== from && j !== to && apart(stop.p, p) < near) || between.some(other => other.on !== s + 1e3 * i && apart(other.p, p) < near))
+                    return;
+                between.push({ p, spread: 0, mix: [[from, 1 - t], [to, t]], group: groups[i], count: per * (all[k + 2] - all[k]) / 2, on: s + 1e3 * i });
+            });
+            places[from].group = places[to].group = groups[i];
+        });
+    }
+    lengths.forEach((count, i) => {
+        if (places[i].group !== undefined)
+            places[i].count = count;
+    });
+    return [...places, ...between.map(({ on, ...place }) => place)];
+}
+
+__MODELS_STATE__
+
+__MODELS_MODELS__
 
 // The gradient as MeshShader2's renderer takes it: each stop on no line a point, held out to its spread, and each
-// line's pieces one-sided segments, their colors blended from stop to stop.
-function gradientData(model, influence = false) {
+// line's pieces one-sided segments, their colors blended from stop to stop. The models without a grid have places.
+function gradientData(model, part = false) {
+    if (!usesGrid(model))
+        return pointGradient(model, part);
+    const influence = part === true;
     // For the influence, the selected stop is 1 and the others 0, in srgb-linear.
     const colors = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : rendererColors(state.stops.map(stop => interpolationComponents(stop.color)));
     const points = [], segments = [], lines = [];
@@ -395,9 +468,10 @@ function gradientData(model, influence = false) {
 }
 
 __COMMON_PAGE__
-// MARK: - About the models
+__MODELS_NOTES__
 
-const MODEL_ABOUT = {
+// The grid models here hold lines as well, and the others have places along them.
+Object.assign(MODEL_ABOUT, {
     biharmonic: {
         note: "A stiff sheet (∆²u = 0) held at the stops. Each point holds its color across a disc out to its spread, each line along a thin band, and between them the sheet bends as little as it can. It's solved on a grid, coarse to fine.",
         pros: ["Smooth everywhere, its slope too", "Close to the thin-plate spline freeform-gradient() draws, but it stops at the box's edges", "Single points are enough to hold it"],
@@ -412,24 +486,43 @@ const MODEL_ABOUT = {
         source: "Orzan et al., <a href=\"https://inria.hal.science/inria-00274768\" target=\"_blank\" rel=\"noopener\">“Diffusion Curves: A Vector Representation for Smooth-Shaded Images”</a> (2008, <a href=\"https://doi.org/10.1145/1399504.1360691\" target=\"_blank\" rel=\"noopener\">DOI</a>), which spreads colors out from curves the same way.",
         spec: "As for the biharmonic model, and a size for every stop, which it can't do without.",
     },
-};
+});
 
-// MARK: - View notes
+VIEW_NOTES.holds = "What each model is held to, in the stops' colors, over the faded gradient. In the grid models a point holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in; a line holds a band 1% either side of it, its color running from stop to stop. The other models have each stop's place alone and a row of places along each line, marked by the texels they're in, and with Stops hold set to A disc, for the spline, the series and the bounded biharmonic, a ring around each stop on no line. Set Grid to 128 to see the texels.";
+VIEW_NOTES.influence += " A stop on a line shares its weight along the line with its neighbors.";
+VIEW_NOTES.terms += " A place along a line comes with the later of the two stops it's between.";
+VIEW_NOTES.term += " Its term here has those of the places along its lines that are nearer it than the next stop.";
+VIEW_NOTES.territory = VIEW_NOTES.territory.replace(/With no weights the lines .* others' shares begin\./, "A place along a line counts toward the two stops it's between, by how much of each its color is, so along a line the territories meet about half way.");
+VIEW_NOTES.relaxation = VIEW_NOTES.relaxation.replace(" Weights aren't in it: they take a second solve.", "");
 
-const VIEW_NOTES = {
-    gradient: "The gradient each model draws from the same stops.",
-    holds: "Every texel of the grid is worked out from the texels the stops hold, shown here in the colors they're held to, over the faded gradient. A point holds a disc out to its spread, at least 1% of the box's shorter side, or with One texel and no spread, the one texel it's in; a line holds a band 1% either side of it, its color running from stop to stop. Set Grid to 128 to see the texels.",
-    gamut: "Hatching marks where the solved colors fall outside the chosen gamut, where they're clipped or gamut mapped to draw them. The harmonic model makes each texel the average of its neighbors, so it can't go past the colors it's held to. The biharmonic model keeps the slope smooth through each stop, so past a stop it keeps going, and overshoots, most of all near the box's edges. In oklab, a mix of two colors inside sRGB can also fall outside it, in either model.",
-    isolines: "Lines of equal lightness, every 0.025 of Oklab L. The harmonic model is a membrane: its lines ring each point tightly and kink around it, since it's continuous there but not smooth. The biharmonic model is a stiff sheet: its lines bend smoothly through and around the stops, since its slope is continuous too.",
-    influence: "Each model mixes the stops' colors in fixed proportions, so each point's color is a weighted sum of them. This shows the selected stop's weight: orange where it adds its color, white where it adds none, blue where it takes color away, and dark red above 1. The harmonic model's stays between 0 and 1. The biharmonic model's has negative patches and can go above 1, but it ends at the box's edges. A stop on a line shares its weight along the line with its neighbors.",
-    difference: "White where the two models agree, purple where they differ, darkest at a difference of 0.15 in Oklab (ΔE OK) or more. Both boxes show the same difference.",
-    level: "The solve runs on a pyramid of grids, each half the size of the one above it. The coarsest is solved outright, and each finer level starts from the one below, scaled up, so it only has to fix the detail. This shows one level's texels as they are, unfiltered, with the texels the stops hold marked. Level 0 is the finest, the one that's drawn.",
-    relaxation: "The harmonic model's finest grid, started from the stops' average color and relaxed without the pyramid: each step moves every texel toward the average of its four neighbors. A color moves out from the stops at most a texel a step, and more slowly the further it's gone: twice as far takes about four times the steps, so a fine grid would take hundreds of thousands to settle. That's why the solve starts coarse. The biharmonic box shows its gradient.",
+const ALONG = {
+    spline: "A line is a row of places along it, each in the line's color there, and they count as stops do.",
+    series: "A line is a row of places along it, each in the line's color there, and they count as stops do.",
+    average: "A line is a row of places along it, which together count for as much as its stops would alone, however many there are.",
+    shadowed: "A line is a row of places along it, which together count for as much as its stops would alone. A point beside a line mostly sees the line, which hides what's behind it.",
+    definition: "A line is a row of places along it, each in the line's color there, and they count as stops do.",
+    standin: "A line is a row of places along it. Places near each other count as about one, so how many there are barely matters, and it takes fewer than the other models do: about 24 places in all.",
+    bounded: "Each stop still has one share, not each place: along a line it goes from 1 at its own stop to 0 at the next, as the line's color does. So a line costs no more to solve than its stops.",
 };
+for (const [model, text] of Object.entries(ALONG)) {
+    MODEL_ABOUT[model].note += ` ${text}`;
+    MODEL_ABOUT[model].spec += " It would also say how far apart a line's places are, or give the limit as they close up.";
+}
+for (const about of Object.values(MODEL_ABOUT)) {
+    about.cons = about.cons.map(con => con.replace("No room for a spread, or for lines", "No room for a spread, and a line is only a row of places")
+        .replace("As written here, no lines, no edges", "As written here, a line is only a row of places, and there are no edges"));
+}
 
 // MARK: - Overlay
 
 const ACCENT = "#0a84ff";
+// The overlay is the box, and reaches no further.
+const REACH = 0;
+
+__MODELS_OVERLAY__
+
+// How far a point holds its color in a box's model.
+const shownRadius = (view, i) => takesDiscs(view.model) ? seriesRadius(heldPlaces()[i]) : spreadRadius(state.stops[i]);
 
 // Whether a stop has been dragged out of the box, and goes when it's let go.
 const outside = ([x, y]) => x < -0.02 || x > 1.02 || y < -0.02 || y > 1.02;
@@ -444,10 +537,46 @@ function drawOverlay(view) {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     const size = [canvas.clientWidth, canvas.clientHeight];
     const toPixels = ([x, y]) => [x * size[0], y * size[1]];
+    const own = seriesShows(view);
+    if (own === "table")
+        return drawTable(ctx, size);
+    if (own === "mirror")
+        return drawMirrors(ctx, size);
     if (state.crossSection)
         drawSection(ctx, toPixels);
-    if (!state.showStops)
-        return;
+    drawSplineParts(view, ctx, size);
+    if (state.mix)
+        drawMix(view, ctx, toPixels);
+    if (state.rule && usesGrid(view.model)) {
+        const [x, y] = toPixels(mixAt);
+        strokeTwice(ctx, () => ctx.rect(x - 5, y - 5, 10, 10));
+    }
+    if (state.view === "rounds" && view.model === "definition")
+        drawRound(ctx, toPixels);
+    else if (state.addedPoints && isSpline(view.model))
+        drawSplineRings(ctx, toPixels, view.model, true);
+    if (state.showStops) {
+        drawStops(ctx, view, size, toPixels);
+        if (state.mix)
+            drawMixShares(view, ctx, toPixels);
+    }
+}
+
+// The places along the lines that hold a model without a grid: those between stops, each in its color.
+function drawLinePlaces(ctx, toPixels) {
+    const colors = heldColors();
+    heldPlaces().forEach(({ p, mix }, i) => {
+        if (!mix)
+            return;
+        ctx.beginPath();
+        ctx.arc(...toPixels(p), 2.5, 0, 2 * Math.PI);
+        ctx.fillStyle = cssColor(appearance(colors[i], state.space));
+        ctx.fill();
+        strokeTwice(ctx, () => ctx.arc(...toPixels(p), 3, 0, 2 * Math.PI));
+    });
+}
+
+function drawStops(ctx, view, size, toPixels) {
 
     for (const line of state.lines) {
         ctx.beginPath();
@@ -464,11 +593,18 @@ function drawOverlay(view) {
         }
     }
 
+    if (state.linePlaces && !usesGrid(view.model))
+        drawLinePlaces(ctx, toPixels);
+    if (view.model === "series" || view.model === "bounded")
+        drawRings(ctx, toPixels, view.model === "bounded" ? boundedPlaces() : seriesPlaces());
+    if (isSpline(view.model))
+        drawSplineRings(ctx, toPixels, view.model);
+
     const selected = selection !== null ? state.stops[selection] : null;
-    if (selected && !linesThrough(selection).length) {
+    if (selected && !linesThrough(selection).length && hasSpread(view)) {
         const [sx, sy] = boxScale();
         const at = toPixels(selected.p);
-        const radius = spreadRadius(selected);
+        const radius = shownRadius(view, selection);
         ctx.beginPath();
         ctx.ellipse(...at, radius / sx * size[0], radius / sy * size[1], 0, 0, 2 * Math.PI);
         ctx.setLineDash([5, 4]);
@@ -584,10 +720,10 @@ function hitTest(view, point) {
         if (distance(toPixels(state.stops[i].p)) <= 9)
             return { kind: "stop", index: i };
     }
-    if (selection !== null && !linesThrough(selection).length) {
+    if (selection !== null && !linesThrough(selection).length && hasSpread(view)) {
         const stop = state.stops[selection];
         const [sx, sy] = boxScale();
-        const radius = spreadRadius(stop);
+        const radius = shownRadius(view, selection);
         const offset = subtract(point, toPixels(stop.p));
         // How far out the point is, as a fraction of the circle's radius in that direction.
         const reach = Math.hypot(offset[0] / (radius / sx * size[0]), offset[1] / (radius / sy * size[1]));
@@ -897,8 +1033,16 @@ const MODE_NOTES = {
     lines: "Lines: click to add stops along a line; it curves through them once it has three. Drag as you add a stop to pull out its handles and shape the curve yourself, as a pen does. Double-click, or press Finish line beside the line's stops, to end it. Click a stop at the end of a line to carry on from it, the first stop to close the line, another line's end to join them, or a line to add a stop on it. A selected stop on a line shows its handles: drag one to bend the line, with Option to move it alone, or Option-drag the stop to pull new ones out.",
 };
 
+__MODELS_CONTROLS__
+
 function updateControls() {
     updateCommonControls();
+    updateModelControls();
+    // A stop can't be outside the box here.
+    $("outsideRow").hidden = true;
+    $("lineSpacing").value = String(state.lineSpacing);
+    $("linePlaces").checked = state.linePlaces;
+    $("lineSpacingRow").hidden = $("linePlacesRow").hidden = state.models.every(usesGrid);
     $("showStops").checked = state.showStops;
     $("stopSize").value = state.stopSize;
     for (const button of document.querySelectorAll("#toolbar button[data-mode]"))
@@ -1011,6 +1155,14 @@ for (const [id, axis] of [["stopX", 0], ["stopY", 1]]) {
         changed();
     });
 }
+$("lineSpacing").addEventListener("change", () => {
+    state.lineSpacing = Number($("lineSpacing").value);
+    changed();
+});
+$("linePlaces").addEventListener("change", () => {
+    state.linePlaces = $("linePlaces").checked;
+    changed();
+});
 $("stopSize").addEventListener("change", () => {
     state.stopSize = $("stopSize").value;
     changed();
@@ -1084,7 +1236,7 @@ __COMMON_CONTROLS__
 
 // A made-up freeform-gradient() with lines:
 //
-//   freeform-gradient( [ harmonic || in <space> ]? , [ <stop> | line( <line-stop># [ , close ]? ) ]# )
+//   freeform-gradient( [ <model> || in <space> ]? , [ <stop> | line( <line-stop># [ , close ]? ) ]# )
 //   <stop> = <color> <position> [ spread <percentage> ]?
 //   <line-stop> = <color> <position> [ handles <percentage>{4} ]?
 //
@@ -1103,7 +1255,8 @@ function stopText(stop, withSpread, handle = null) {
 }
 
 function cssText() {
-    const prelude = [state.models.length === 1 && state.models[0] === "harmonic" ? "harmonic" : "", `in ${state.space}`].filter(Boolean).join(" ");
+    // The model is the first of the boxes shown, and the biharmonic grid's is the one it is if it's not said.
+    const model = state.models[0], prelude = [model === "biharmonic" ? "" : modelCSS(model), `in ${state.space}`].filter(Boolean).join(" ");
     const points = state.stops.filter((_, i) => !linesThrough(i).length).map(stop => stopText(stop, true));
     const lines = state.lines.filter(line => line.stops.length > 1).map(line => {
         const stops = line.stops.map((i, position) => stopText(state.stops[i], false, line.handles?.[position]));
@@ -1112,4 +1265,5 @@ function cssText() {
     return `background-image: freeform-gradient(${[prelude, ...points, ...lines].join(",\n    ")});`;
 }
 
+__MODELS_MORE__
 __COMMON_FRAGMENT__

@@ -22,7 +22,7 @@ test("lines, inserted stops and bad links", async t => {
     const decoded = decodeState(bad);
     t.equal(decoded.stops.length, 2, "a link's unsound stops are dropped");
     t.equal(JSON.stringify(decoded.lines), '[{"stops":[0,1],"closed":false}]', "and its lines made sound");
-    t.equal(`${decoded.models.join("+")} ${decoded.steps} ${decoded.view} ${decoded.resolution}`, "biharmonic+harmonic 12 gradient 512", "and its settings");
+    t.equal(`${decoded.models.join("+")} ${decoded.steps} ${decoded.view} ${decoded.resolution}`, "biharmonic+harmonic+definition+standin 12 gradient 512", "and its settings");
     t.equal(straightComponent([0, 0, -30, 1], 2, "oklch"), 330, "a hue below 0 comes back to 0 to 360");
 });
 

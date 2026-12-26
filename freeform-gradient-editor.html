@@ -397,10 +397,7 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .heading button.clear:disabled { opacity: 0.45; cursor: default; }
 .heading button.clear + button.info { margin-left: 2px; }
 fieldset.fields button.small:disabled { opacity: 1; }
-input.percent { width: 64px; }
 #splineDrawing { min-width: 0; flex: 1; }
-/* A stop can be outside the box, so each overlay reaches 28px past it on every side: REACH in editor.js. */
-.stage canvas.overlay { inset: -28px; width: calc(100% + 56px); height: calc(100% + 56px); }
 /* As many boxes to a row as fit at a size worth looking at, and the rest on rows below. */
 #views { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 40px 56px; margin: 28px 28px 0; }
 /* A box's name, with its note behind an info button. They're over the part of the overlay that reaches past the box. */
@@ -418,6 +415,9 @@ aside .row[hidden] + .help { display: none; }
 .workings { margin-top: 8px; }
 .workings canvas { display: block; width: 100%; }
 .workings canvas[hidden] { display: none; }
+input.percent { width: 64px; }
+/* A stop can be outside the box, so each overlay reaches 28px past it on every side: REACH in editor.js. */
+.stage canvas.overlay { inset: -28px; width: calc(100% + 56px); height: calc(100% + 56px); }
 </style>
 </head>
 <body>
@@ -5703,6 +5703,27 @@ function acceptsState(data) {
     }));
     if (!STOP_SIZES.includes(data.stopSize))
         data.stopSize = "disc";
+    acceptsModels(data);
+    return true;
+}
+
+function presetState(index) {
+    return {
+        ...commonState(),
+        showStops: state?.showStops ?? true,
+        stopSize: state?.stopSize ?? "disc",
+        ...modelsState(),
+        ...structuredClone(PRESETS[index].state),
+    };
+}
+
+// What holds the models: the stops, each at its point.
+const heldPlaces = () => state.stops;
+
+// MARK: - The models' settings
+
+// What a link says of the models' settings, made sound.
+function acceptsModels(data) {
     if (!SPLINE_DRAWINGS.includes(data.splineDrawing))
         data.splineDrawing = "pixel";
     data.normalization = !!data.normalization;
@@ -5734,14 +5755,10 @@ function acceptsState(data) {
     data.cut = Number.isInteger(data.cut) ? clamp(data.cut, 1, SERIES_MOST) : 8;
     data.wave = Array.isArray(data.wave) && data.wave.length === 2 && data.wave.every(Number.isInteger)
         ? data.wave.map(v => clamp(v, 0, SERIES_MOST - 1)) : [2, 1];
-    return true;
 }
 
-function presetState(index) {
-    return {
-        ...commonState(),
-        showStops: state?.showStops ?? true,
-        stopSize: state?.stopSize ?? "disc",
+// The models' settings as they are, or as they start.
+const modelsState = () => ({
         splineDrawing: state?.splineDrawing ?? "pixel",
         normalization: state?.normalization ?? false,
         reach: state?.reach ?? false,
@@ -5761,9 +5778,30 @@ function presetState(index) {
         cosines: state?.cosines ?? SERIES_MOST,
         cut: state?.cut ?? 8,
         wave: state?.wave ?? [2, 1],
-        ...structuredClone(PRESETS[index].state),
-    };
-}
+});
+// MARK: - What holds a model
+
+// The models without a grid are held at places, which an editor gives with heldPlaces(): its stops themselves, in
+// order, and after them any others, such as those along a line. A place has its position `p`, its `spread` and
+// `weight`, and
+//
+// - `mix`, if its color is a mix of stops' and not its own stop's: the stops and how much of each, adding up to 1.
+// - `group`, for places on the same line: how far those are from each other says nothing about how far things are.
+// - `count`, how many stops it counts for in an average, if that isn't 1.
+//
+// The stops' colors, and each place's, as the renderer takes them.
+const stopColors = () => rendererColors(state.stops.map(stop => interpolationComponents(stop.color)));
+const heldColors = (colors = stopColors()) => heldPlaces().map(({ mix }, i) => mix ? mixed(mix.map(([, share]) => share), mix.map(([stop]) => colors[stop])) : colors[i]);
+
+// Each place's color with four of the stops, from `first`, a component each, and the others none: what a model makes of
+// those is those stops' shares.
+const heldUnits = first => heldColors(state.stops.map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0)));
+
+// The stops a place's color is from, and the one it has most of.
+const mixOf = (place, places = heldPlaces()) => places[place].mix ?? [[place, 1]];
+const stopOf = place => mixOf(place).reduce((best, each) => each[1] > best[1] ? each : best)[0];
+// Whether two places are on the same line. `places` are passed where many are asked about.
+const isAlong = (a, b, places = heldPlaces()) => places[a].group !== undefined && places[a].group === places[b].group;
 
 // MARK: - Weights for the sheets
 
@@ -5788,15 +5826,15 @@ const SHIFTED_MODELS = ["spline", "definition", "series", "biharmonic"];
 // The shift for a model with the weights as they are, in units of the box's shorter side, or null if there's none.
 // The views that show a part of a sheet show it as it is.
 function weightShift(model) {
-    if (!SHIFTED_MODELS.includes(model) || showsPart(model) || (model === "series" && state.view === "mirror") || state.stops.length < 2)
+    if (!SHIFTED_MODELS.includes(model) || showsPart(model) || (model === "series" && state.view === "mirror") || heldPlaces().length < 2)
         return null;
-    const weights = state.stops.map(stop => clamp(stop.weight ?? 0, -SHIFT_MOST, SHIFT_MOST)), order = weights.slice().sort((a, b) => a - b);
+    const weights = heldPlaces().map(stop => clamp(stop.weight ?? 0, -SHIFT_MOST, SHIFT_MOST)), order = weights.slice().sort((a, b) => a - b);
     const middle = (order[(order.length - 1) >> 1] + order[order.length >> 1]) / 2, most = Math.max(...weights.map(weight => Math.abs(weight - middle)));
     if (!most)
         return null;
     const box = boxScale(), steps = Math.ceil(most / SHIFT_STEP);
     return {
-        box, steps, stops: state.stops.map((stop, i) => {
+        box, steps, stops: heldPlaces().map((stop, i) => {
             const [x, y] = model === "series" ? seriesPoint(stop) : stop.p;
             return [x * box[0], y * box[1], 2 ** ((weights[i] - middle) / steps)];
         }),
@@ -6132,10 +6170,10 @@ function fitSpline(colors, within = false, defined = false, rounds = undefined) 
         const existing = points.findIndex(point => point.position[0] === position[0] && point.position[1] === position[1]);
         if (existing >= 0)
             points.splice(existing, 1);
-        points.push({ position, color: colors[i], stop: i, ring });
+        points.push({ position, color: colors[i], stop: i, ring, along: i >= state.stops.length });
     };
     // With discs, after each stop's own place, those of its ring, as the series has them.
-    state.stops.forEach((stop, i) => {
+    heldPlaces().forEach((stop, i) => {
         add([stop.p[0] * sx, stop.p[1] * sy], i, false);
         for (const position of defined ? [] : ringPlaces(i))
             add(position, i, true);
@@ -6162,7 +6200,7 @@ function fitSpline(colors, within = false, defined = false, rounds = undefined) 
     for (const point of points)
         point.tension = tension;
     if (!defined && tension && state.tensionIn === "nearest" && own.length > 1) {
-        const nearest = new Map(own.map(point => [point.stop, Math.min(...own.filter(other => other !== point)
+        const places = heldPlaces(), nearest = new Map(own.map(point => [point.stop, Math.min(...own.filter(other => other !== point && !isAlong(other.stop, point.stop, places))
             .map(other => Math.hypot(point.position[0] - other.position[0], point.position[1] - other.position[1])))]));
         for (const point of points) {
             const apart = nearest.get(point.stop);
@@ -6262,6 +6300,9 @@ function fitSpline(colors, within = false, defined = false, rounds = undefined) 
 // which a point can't be asked for outright and the grid's places bring about only as they close in. Without the
 // rings a finer grid moves the whole gradient, at every doubling.
 //
+// A place along a line has only the first ring: the places beside it do what the closer ones would, and more would take
+// most of the solve.
+//
 // No place is left out for being near a stop, only for being at one: places that came and went as a stop moved made
 // a dragged stop's gradient move in steps.
 function lookedAt(points, [x0, y0, x1, y1], spacing) {
@@ -6273,7 +6314,7 @@ function lookedAt(points, [x0, y0, x1, y1], spacing) {
     for (let ring = 1; ring <= WITHIN_SPLINE_RINGS; ++ring) {
         const reach = spacing / 2 ** ring;
         for (const point of points) {
-            if (point.ring)
+            if (point.ring || (point.along && ring > WITHIN_SPLINE_LINE_RINGS))
                 continue;
             const group = [];
             for (let a = 0; a < 8; ++a) {
@@ -6306,7 +6347,7 @@ function lookedAt(points, [x0, y0, x1, y1], spacing) {
 // looked at. `points` are the spline's own, in its units; `box` is the gradient box in them and `spacing` the grid's.
 // Returns the added places, how many each component holds, and the solution as fitSpline has it: a row for each
 // point, each added place, and each term. Null if a solve fails.
-const WITHIN_SPLINE_GRID = 32, WITHIN_SPLINE_TOLERANCE = 0.002, WITHIN_SPLINE_ROUNDS = 200, WITHIN_SPLINE_MOST = 240, WITHIN_SPLINE_RINGS = 5;
+const WITHIN_SPLINE_GRID = 32, WITHIN_SPLINE_TOLERANCE = 0.002, WITHIN_SPLINE_ROUNDS = 200, WITHIN_SPLINE_MOST = 600, WITHIN_SPLINE_RINGS = 5, WITHIN_SPLINE_LINE_RINGS = 1;
 function heldPoints(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
     const { places, around, taken, nx, ny } = lookedAt(points, [x0, y0, x1, y1], spacing);
     const all = places.length, fixed = points.length;
@@ -6392,6 +6433,9 @@ function heldPoints(points, terms, term, tension, [x0, y0, x1, y1], spacing) {
                     done = false;
                 }
             }
+            // Nothing more to hold, or no room for it.
+            if (done && !room() && past.some((v, c) => v > tolerance && !taken[c] && !holds.has(c)))
+                finished = false;
         }
         // Out of rounds: the last set that was solved, which has the stops' colors whatever else.
         if (!done && high - low >= 1e-9)
@@ -6586,7 +6630,11 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing, mos
         return range > 1e-9 ? range : 1;
     });
     const colors = points.map(point => point.color.map((v, k) => v / ranges[k]));
-    const { faces, dimension } = colorHull(colors), F = faces.length;
+    // The places along lines have mixes of the stops' colors, so the stops' hull is theirs too, unless a stop isn't here,
+    // being under another.
+    const ofStops = colors.filter((_, i) => !points[i].along && !points[i].ring);
+    const hull = colorHull(ofStops.length < state.stops.length ? colors : ofStops);
+    const { faces, dimension } = hull, F = faces.length;
     if (!dimension)
         return null;
     const basis = (a, b, itsTension) => splineBasis((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2, itsTension);
@@ -6808,6 +6856,9 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing, mos
                 done = false;
             }
         }
+        // Nothing more to hold, or no room for it.
+        if (done && !room() && past.some((_, c) => open(c) && !taken[c]))
+            finished = false;
     }
     if (!done)
         finished = false;
@@ -6835,14 +6886,14 @@ function heldInHull(points, terms, term, tension, [x0, y0, x1, y1], spacing, mos
 let fittedSpline = null, fittedDefinition = null;
 function currentSpline(model = "spline") {
     if (model === "definition") {
-        const key = JSON.stringify([state.stops, state.width, state.height, state.space]);
+        const key = JSON.stringify([state.stops, heldPlaces(), state.width, state.height, state.space]);
         if (fittedDefinition?.key !== key)
-            fittedDefinition = { key, spline: fitSpline(stopColors(), "hull", true) };
+            fittedDefinition = { key, spline: fitSpline(heldColors(), "hull", true) };
         return fittedDefinition.spline;
     }
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space, state.tension, state.tensionIn, state.seriesStops, splineWithin()]);
+    const key = JSON.stringify([state.stops, heldPlaces(), state.width, state.height, state.space, state.tension, state.tensionIn, state.seriesStops, splineWithin()]);
     if (fittedSpline?.key !== key)
-        fittedSpline = { key, spline: fitSpline(stopColors(), splineWithin()) };
+        fittedSpline = { key, spline: fitSpline(heldColors(), splineWithin()) };
     return fittedSpline.spline;
 }
 
@@ -6856,13 +6907,13 @@ let fittedRounds = null;
 function viewDefinition() {
     const whole = currentSpline("definition");
     if (state.view === "unheld")
-        return fitSpline(stopColors(), false, true);
+        return fitSpline(heldColors(), false, true);
     if (state.view !== "rounds" || shownRound() >= definitionRounds())
         return whole;
     if (fittedRounds?.whole !== whole)
         fittedRounds = { whole, rounds: new Map() };
     if (!fittedRounds.rounds.has(shownRound()))
-        fittedRounds.rounds.set(shownRound(), fitSpline(stopColors(), "hull", true, shownRound()));
+        fittedRounds.rounds.set(shownRound(), fitSpline(heldColors(), "hull", true, shownRound()));
     return fittedRounds.rounds.get(shownRound());
 }
 
@@ -6870,12 +6921,13 @@ function viewDefinition() {
 const shownTerms = () => Math.min(state.terms, state.stops.length);
 
 // The part of a spline the chosen view shows: all of it, its linear part, that and the selected stop's term, or that
-// and the first few stops' terms. The points added to hold it come with the last stop's.
+// and the first few stops' terms. The points added to hold it come with the last stop's, and a place along a line with
+// the later of its stops, or for one stop's term with the nearer.
 function viewSpline(spline) {
     const terms = state.view === "terms";
     if ((state.view !== "plane" && state.view !== "term" && !terms) || (terms && shownTerms() === state.stops.length))
         return spline;
-    const own = spline.centers.map((_, i) => i).filter(i => terms ? spline.stops[i] >= 0 && spline.stops[i] < shownTerms() : state.view === "term" && spline.stops[i] === selection);
+    const own = spline.centers.map((_, i) => i).filter(i => spline.stops[i] >= 0 && (terms ? mixOf(spline.stops[i]).every(([stop]) => stop < shownTerms()) : state.view === "term" && stopOf(spline.stops[i]) === selection));
     return {
         ...spline, centers: own.map(i => spline.centers[i]), stops: own.map(i => spline.stops[i]), rings: own.map(i => spline.rings[i]),
         tensions: own.map(i => spline.tensions[i]), held: own.map(() => false),
@@ -7216,7 +7268,7 @@ const SERIES_TENSIONS = [0, 1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 64];
 const TENSION_UNITS = ["box", "stops", "nearest"];
 function stopsScale() {
     const [sx, sy] = boxScale();
-    const places = state.stops.map(stop => [stop.p[0] * sx, stop.p[1] * sy]);
+    const places = heldPlaces().map(({ p }) => [p[0] * sx, p[1] * sy]);
     const center = [0, 1].map(axis => places.reduce((sum, place) => sum + place[axis], 0) / Math.max(places.length, 1));
     const farthest = Math.max(0, ...places.map(place => Math.hypot(place[0] - center[0], place[1] - center[1])));
     return farthest > 0 ? farthest : 1;
@@ -7309,7 +7361,7 @@ function seriesBox() {
     const [sx, sy] = boxScale();
     const low = openEdges() ? [-0.5 * sx, -0.5 * sy] : [0, 0], high = openEdges() ? [1.5 * sx, 1.5 * sy] : [sx, sy];
     if (state.outside === "grow") {
-        for (const stop of state.stops) {
+        for (const stop of heldPlaces()) {
             [stop.p[0] * sx, stop.p[1] * sy].forEach((v, axis) => {
                 low[axis] = Math.min(low[axis], v);
                 high[axis] = Math.max(high[axis], v);
@@ -7335,14 +7387,14 @@ function seriesBox() {
 const SERIES_STOPS = ["point", "disc"];
 const NEAREST_DISC = 0.05, NEAREST_FULL_SPREAD = 0.4, NEAREST_SECOND_RING = 0.1;
 // How far a stop is from its nearest other stop, in units of the box's shorter side, leaving out any at its own
-// place; Infinity if there's none.
+// place or on its line; Infinity if there's none.
 function nearestStop(i) {
     const [sx, sy] = boxScale();
-    const stop = state.stops[i];
+    const held = heldPlaces(), stop = held[i];
     let nearest = Infinity;
-    state.stops.forEach((other, j) => {
+    held.forEach((other, j) => {
         const apart = Math.hypot((other.p[0] - stop.p[0]) * sx, (other.p[1] - stop.p[1]) * sy);
-        if (j !== i && apart > 0)
+        if (j !== i && apart > 0 && !isAlong(i, j, held))
             nearest = Math.min(nearest, apart);
     });
     return nearest;
@@ -7350,9 +7402,10 @@ function nearestStop(i) {
 // The nearest stop's distance if discs are sized from it, and otherwise 0.
 const discsFrom = i => state.tensionIn === "nearest" && state.tension > 0 && Number.isFinite(nearestStop(i)) ? nearestStop(i) : 0;
 function seriesRadius(stop) {
-    if (state.seriesStops !== "disc")
+    // A place on a line has no disc: the ones beside it hold it as they are.
+    if (state.seriesStops !== "disc" || stop.group !== undefined)
         return 0;
-    const from = discsFrom(state.stops.indexOf(stop));
+    const from = discsFrom(heldPlaces().indexOf(stop));
     return from ? from * (NEAREST_DISC + (NEAREST_FULL_SPREAD - NEAREST_DISC) * stop.spread / 100) : STOP_RADIUS + (FULL_SPREAD - STOP_RADIUS) * stop.spread / 100;
 }
 const ringCount = (radius, apart = 0.015, least = 8) => clamp(Math.round(2 * Math.PI * radius / apart), least, 48);
@@ -7361,7 +7414,7 @@ const SECOND_RING = 0.03;
 // The places of a stop's ring, in units of the box's shorter side from the box's corner: none unless stops hold discs.
 function ringPlaces(i) {
     const [sx, sy] = boxScale();
-    const stop = state.stops[i];
+    const stop = heldPlaces()[i];
     const center = [stop.p[0] * sx, stop.p[1] * sy];
     const radius = seriesRadius(stop);
     const from = discsFrom(i);
@@ -7373,7 +7426,7 @@ function ringPlaces(i) {
         for (let k = 0; k < count; ++k) {
             const angle = 2 * Math.PI * (k + turn) / count;
             const raw = [center[0] + reach * Math.cos(angle), center[1] + reach * Math.sin(angle)];
-            const nearer = !from && state.stops.some((other, j) => j !== i && Math.hypot(raw[0] - other.p[0] * sx, raw[1] - other.p[1] * sy) < reach + SECOND_RING);
+            const nearer = !from && heldPlaces().some((other, j) => j !== i && Math.hypot(raw[0] - other.p[0] * sx, raw[1] - other.p[1] * sy) < reach + SECOND_RING);
             if (!nearer)
                 places.push(raw);
         }
@@ -7394,7 +7447,7 @@ function seriesPlaces(every = false) {
             places.splice(existing, 1);
         places.push({ position, stop, ring, moved: Math.hypot(position[0] - raw[0], position[1] - raw[1]) > 1e-9 });
     };
-    state.stops.forEach((stop, i) => {
+    heldPlaces().forEach((stop, i) => {
         add([stop.p[0] * sx + origin[0], stop.p[1] * sy + origin[1]], i, false);
         for (const [x, y] of ringPlaces(i))
             add([x + origin[0], y + origin[1]], i, true);
@@ -7510,9 +7563,9 @@ function tableColor(table, cosines, cut, [u, v]) {
 // once for each change to the stops, the box, its edges, the space or the table's size.
 let fittedSeries = null;
 function currentSeries() {
-    const key = JSON.stringify([state.stops, state.width, state.height, state.space, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
+    const key = JSON.stringify([state.stops, heldPlaces(), state.width, state.height, state.space, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
     if (fittedSeries?.key !== key) {
-        const series = fitSeries(stopColors());
+        const series = fitSeries(heldColors());
         fittedSeries = { key, series, table: seriesTable(series, state.cosines) };
     }
     // Solved within the stops' colors, the table is the bounded one, as far as it has got.
@@ -7560,7 +7613,7 @@ let within = null;
 // What a bounded table needs to be the gradient: the range it's kept to, and for each stop near another its place, one
 // over how far the nearest is, and what's put back there.
 function withinKept({ size, places, holds }, colors, limits) {
-    const own = places.map((place, i) => ({ ...place, hold: holds[i] })).filter(place => !place.ring), near = [];
+    const own = places.map((place, i) => ({ ...place, hold: holds[i] })).filter(place => !place.ring && place.stop < state.stops.length), near = [];
     for (const { position, stop, hold } of own) {
         if (hold[stop] === 1)
             continue;
@@ -8131,8 +8184,11 @@ function boundedStep(solve) {
 function boundedPlaces() {
     const { size, origin, places } = seriesPlaces(true), sample = Math.max(...size) / Math.min(state.cosines, WITHIN_MOST_SAMPLES), near = BOUNDED_NEAR * sample;
     const between = (a, b) => Math.hypot(a.position[0] - b.position[0], a.position[1] - b.position[1]);
-    const kept = [];
+    const kept = [], held = heldPlaces();
     for (const place of places) {
+        // Along a line, only as many places as the table can tell apart.
+        if (place.stop >= state.stops.length && kept.some(other => isAlong(other.stop, place.stop, held) && between(other, place) < 0.7 * sample))
+            continue;
         if (!place.ring || (!kept.some(other => other.stop === place.stop && between(other, place) < sample) && !places.some(other => !other.ring && other.stop !== place.stop && between(other, place) < near)))
             kept.push(place);
     }
@@ -8140,17 +8196,22 @@ function boundedPlaces() {
     // together, held to values any further apart, would hold the shares to a slope.
     const nearness = apart => Math.max(0, 1 - (apart / near) ** 2) ** 2;
     const holds = kept.map(place => {
-        const hold = state.stops.map((_, i) => i === place.stop ? 1 : 0);
+        const hold = state.stops.map(() => 0);
+        for (const [stop, share] of mixOf(place.stop, held))
+            hold[stop] = share;
+        // Places on one line go from each stop's share to the next's as they are.
         for (const other of kept) {
-            if (other.stop !== place.stop && (place.ring || !other.ring))
-                hold[other.stop] = Math.max(hold[other.stop], nearness(between(place, other)));
+            if (other.stop === place.stop || isAlong(other.stop, place.stop, held) || (!place.ring && other.ring))
+                continue;
+            for (const [stop, share] of mixOf(other.stop, held))
+                hold[stop] = Math.max(hold[stop], share * nearness(between(place, other)));
         }
         const total = hold.reduce((a, b) => a + b, 0);
         return hold.map(v => v / total);
     });
     // For each stop, the ones near it: where, how far, and how much of its share is brought to 0 there. That's all of
     // it but for the last of the way out, so that nothing jumps as a stop goes.
-    const points = kept.filter(place => !place.ring);
+    const points = kept.filter(place => !place.ring && place.stop < state.stops.length);
     const nearby = state.stops.map((_, i) => points.filter(place => place.stop !== i).map(({ position }) => {
         const apart = between(points[i], { position });
         return { position, apart, amount: clamp(20 * (1 - apart / near), 0, 1) };
@@ -8172,7 +8233,7 @@ function boundedShares(advance = false) {
     const key = JSON.stringify([box, N, tension]);
     if (boundedSolve?.key !== key) {
         const { size, places, holds, nearby, near } = box, count = state.stops.length;
-        const points = places.filter(place => !place.ring).map(place => place.position);
+        const points = places.filter(place => !place.ring && place.stop < count).map(place => place.position);
         const between = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
         const last = boundedSolve?.count === count && boundedSolve.N === N && points.every((point, i) => between(point, boundedSolve.points[i]) < near) ? boundedSolve : null;
         // Where two stops are all but one, how their shares differ away from them is the last thing a solve gets
@@ -8341,18 +8402,41 @@ const AVERAGE_POWERS = [1, 2, 3, 4];
 // stops share a place, the last one is used.
 function averageCenters(colors, model = "average") {
     const [sx, sy] = boxScale();
-    const centers = [], pulls = [];
-    state.stops.forEach((stop, i) => {
+    const centers = [], pulls = [], own = [];
+    (model === "standin" ? fewerPlaces() : heldPlaces()).forEach((stop, i) => {
+        if (!stop)
+            return;
         const position = [stop.p[0] * sx, stop.p[1] * sy];
         const existing = centers.findIndex(center => center[0] === position[0] && center[1] === position[1]);
         if (existing >= 0) {
-            centers.splice(existing, 1);
-            pulls.splice(existing, 1);
+            for (const list of [centers, pulls, own])
+                list.splice(existing, 1);
         }
         centers.push([...position, ...colors[i]]);
-        pulls.push(stopPull(stop));
+        pulls.push(placePull(stop, model));
+        own.push(i);
     });
-    return { model, boxScale: [sx, sy], power: model === "average" ? state.power : 0, options: mixOptions(model), centers, pulls };
+    return { model, boxScale: [sx, sy], power: model === "average" ? state.power : 0, options: mixOptions(model), centers, pulls, own };
+}
+
+// The places the balanced average takes, null for those it leaves out. Its work at a pixel goes up faster than the square
+// of how many there are, and places near each other count as about one, so along lines it makes do with fewer: about
+// STAND_IN_PLACES in all, or at least 8 between stops, spread evenly. What a place left out counts for goes to the
+// nearest on its line.
+const STAND_IN_PLACES = 24;
+function fewerPlaces() {
+    const all = heldPlaces(), [sx, sy] = boxScale(), stops = state.stops.length, between = all.length - stops, room = Math.max(STAND_IN_PLACES - stops, 8);
+    if (between <= room)
+        return all;
+    const kept = new Set(Array.from({ length: room }, (_, k) => stops + Math.floor((k + 0.5) * between / room)));
+    const places = all.map((place, i) => i < stops || kept.has(i) ? { ...place } : null);
+    all.forEach((place, i) => {
+        if (places[i])
+            return;
+        const apart = other => Math.hypot((other.p[0] - place.p[0]) * sx, (other.p[1] - place.p[1]) * sy);
+        places.filter(other => other && other.group === place.group).reduce((best, other) => apart(other) < apart(best) ? other : best).count += place.count;
+    });
+    return places;
 }
 
 // The shadowed average, which is the weighted average looking out from each point: in every direction, the nearer
@@ -8386,6 +8470,12 @@ const mixOptions = model => Object.fromEntries(Object.entries(MIX_OPTIONS).filte
 // as if it were twice as near, or doubles its share, and each −1 halves it. 0 is no weight. Whatever it is, the stop
 // has its own color at its point, and far enough under 0 the gradient is the one without the stop.
 const stopPull = stop => 2 ** clamp(stop.weight ?? 0, -40, 40);
+
+// What multiplies a place's nearness: its stop's pull, and for one that counts for more or less than a stop, that taken
+// to one over the power the nearness is taken to, so that it's what multiplies the place's share. How finely a line is
+// cut into places then doesn't change how much the line counts for.
+const placePull = (place, model) => stopPull(place)
+    * (place.count ?? 1) ** (1 / (model === "average" ? state.power : model === "shadowed" ? state.shadowSharpness : STAND_IN_POWER));
 
 // The average's color at a point, 0 to 1 across and down the box: premultiplied, in the interpolation space.
 function averageColor({ model, boxScale: [sx, sy], power, options, centers, pulls }, p) {
@@ -8482,7 +8572,7 @@ function standInShares({ boxScale: [sx, sy], options: { standReach, standBlend }
 // The same in a shader, for up to `most` stops. Solving them all together costs the cube of how many there are, so each
 // round solves only those with a share over 0.0001 together, and moves the rest one by one; it stops when nothing
 // moves. `apart` is a table of how far the stops are from each other, to the power β.
-const standInShader = (uniforms, centers, apart, { most, territory, standReach, standBlend }) => {
+const standInShader = (uniforms, centers, apart, { most, territory, stops, standReach, standBlend }) => {
     const together = Math.min(most, 32);
     return `
 const standInReach = ${standReach.toFixed(4)};
@@ -8644,7 +8734,7 @@ fn averageColor(p: vec2f) -> vec4f {
             break;
         }
     }
-    ${territory ? territoryOf(centers, "count", territory) : ""}
+    ${territory ? territoryOf(centers, "count", territory, stops) : ""}
     var color = vec4f(0.0);
     for (var i = 0u; i < count; i++) {
         color += ${centers}[i].color * shares[i];
@@ -8654,26 +8744,41 @@ fn averageColor(p: vec2f) -> vec4f {
 `;
 };
 
-// In place of the mix, the territory a point is in, from `shares`, which don't have to add up to 1.
-const territoryOf = (centers, count, kind) => `
+// In place of the mix, the territory a point is in, from the centers' `shares`, which don't have to add up to 1. Those
+// are made the stops' first, of which there are `stops`, by the stops each center's color is from: packedMix(). The
+// stops' own colors are after the centers.
+const territoryOf = (centers, count, kind, stops) => `
+    var each: array<f32, ${stops}>;
     var sum = 0.0;
+    for (var i = 0u; i < ${count}; i++) {
+        let stops = ${centers}[i].stops;
+        let second = f32(stops >> 24u) / 255.0;
+        each[stops & 0xfffu] += shares[i] * (1.0 - second);
+        each[(stops >> 12u) & 0xfffu] += shares[i] * second;
+        sum += shares[i];
+    }
     var first = 0u;
     var largest = vec2f(0.0);
-    for (var i = 0u; i < ${count}; i++) {
-        sum += shares[i];
-        if (shares[i] > largest.x) {
-            largest = vec2f(shares[i], largest.x);
+    for (var i = 0u; i < ${stops}u; i++) {
+        if (each[i] > largest.x) {
+            largest = vec2f(each[i], largest.x);
             first = i;
         } else {
-            largest.y = max(largest.y, shares[i]);
+            largest.y = max(largest.y, each[i]);
         }
     }
-    return territoryColor(${centers}[first].color, largest / sum, ${kind}u);
+    return territoryColor(${centers}[${count} + first].color, largest / sum, ${kind}u);
 `;
+
+// The one or two stops a place's color is from, 12 bits each, and how much of the second, in 8.
+function packedMix(place) {
+    const [[first], [second, share] = [first, 0]] = mixOf(place);
+    return (first | second << 12 | Math.round(share * 255) << 24) >>> 0;
+}
 
 // The average's color at a point in units of the box's shorter side. `uniforms` and `centers` name a shader's own.
 // Each direction is taken with its opposite: a stop is on one side or the other.
-const averageShader = (uniforms, centers, { most, territory, shadowSharpness = SHADOW_SHARPNESS, shadowFalloff = SHADOW_FALLOFF, shadowDirections = SHADOW_DIRECTIONS }) => `
+const averageShader = (uniforms, centers, { most, territory, stops, shadowSharpness = SHADOW_SHARPNESS, shadowFalloff = SHADOW_FALLOFF, shadowDirections = SHADOW_DIRECTIONS }) => `
 const shadowDirections = array<vec2f, ${shadowDirections / 2}>(${Array.from({ length: shadowDirections / 2 }, (_, d) => 2 * Math.PI * (d + 0.5) / shadowDirections).map(angle => `vec2f(${Math.cos(angle).toFixed(8)}, ${Math.sin(angle).toFixed(8)})`).join(", ")});
 
 fn averageColor(p: vec2f) -> vec4f {
@@ -8697,7 +8802,7 @@ fn averageColor(p: vec2f) -> vec4f {
             total += share;
             ${territory ? "shares[i] = share;" : ""}
         }
-        ${territory ? territoryOf(centers, `${uniforms}.count`, territory) : "return color / total;"}
+        ${territory ? territoryOf(centers, `${uniforms}.count`, territory, stops) : "return color / total;"}
     }
     for (var d = 0u; d < ${shadowDirections / 2}u; d++) {
         let direction = shadowDirections[d];
@@ -8723,7 +8828,7 @@ fn averageColor(p: vec2f) -> vec4f {
             shares[i] += dot(sides[i], by);
         }` : ""}
     }
-    ${territory ? territoryOf(centers, `${uniforms}.count`, territory) : "return color / total;"}
+    ${territory ? territoryOf(centers, `${uniforms}.count`, territory, stops) : "return color / total;"}
 }
 `;
 
@@ -8739,6 +8844,7 @@ struct Average {
 struct AverageCenter {
     position: vec2f,
     pull: f32,
+    stops: u32,
     color: vec4f,
 }
 @group(0) @binding(0) var<uniform> average: Average;
@@ -8768,6 +8874,7 @@ struct AveragePixel {
 struct AveragePixelCenter {
     position: vec2f,
     pull: f32,
+    stops: u32,
     color: vec4f,
 }
 @group(0) @binding(30) var<uniform> averagePixel: AveragePixel;
@@ -8796,9 +8903,9 @@ class AverageRenderer extends WebGPUFreeformGradientRenderer {
 
     // The pipelines for the gradient's average and its settings, which are written into its shader. The balanced one's
     // has room for a number of stops, a power of 2, and so has any that shows territories.
-    pipelinesFor({ model, options, centers, territory }) {
+    pipelinesFor({ model, options, centers, territory, stops }) {
         const standIn = model === "standin";
-        const kind = { standIn, territory, most: standIn || territory ? Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(1, centers.length)))) : 0, ...options };
+        const kind = { standIn, territory, stops: territory ? stops.length : 0, most: standIn || territory ? Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(1, centers.length)))) : 0, ...options };
         const key = JSON.stringify(kind);
         if (!this.averagePipelines.has(key)) {
             const { device, shaderOptions: { shader, format } } = this;
@@ -8859,9 +8966,12 @@ class AverageRenderer extends WebGPUFreeformGradientRenderer {
             new Float32Array(uniforms, 0, 7).set([...(gradient.window ?? [0, 0, 1, 1]), ...boxScale, power]);
             new Uint32Array(uniforms, 28, 1)[0] = centers.length;
             device.queue.writeBuffer(this.averageUniforms, 0, uniforms);
-            // A center is its position and its pull, then its color from a multiple of 16 bytes.
-            const packed = new Float32Array(Math.max(1, centers.length) * 8);
+            // A center is its position, its pull and its stops, then its color. For territories the stops' follow.
+            const { stops = [], own } = gradient.average;
+            const packed = new Float32Array(Math.max(1, centers.length + stops.length) * 8), packedStops = new Uint32Array(packed.buffer);
             centers.forEach(([x, y, ...color], i) => packed.set([x, y, pulls[i], 0, ...color], i * 8));
+            own.forEach((place, i) => packedStops[i * 8 + 3] = packedMix(place));
+            stops.forEach((color, i) => packed.set(color, (centers.length + i) * 8 + 4));
             this.centerBuffer = this.storageBuffer(this.centerBuffer, packed);
             const standIn = gradient.average.model === "standin";
             if (standIn)
@@ -8908,9 +9018,6 @@ const spreadRadius = stop => {
     return least + (FULL_SPREAD - least) * stop.spread / 100;
 };
 
-// The stops' colors as the renderer takes them.
-const stopColors = () => rendererColors(state.stops.map(stop => interpolationComponents(stop.color)));
-
 // The spline a box's renderer takes: for the gradient, the part of it the view shows; for its second renderer, the
 // selected stop's influence, or U(r) around it.
 function rendererSpline(colors, scalar, model) {
@@ -8930,7 +9037,7 @@ function rendererSpline(colors, scalar, model) {
 function viewSeries(series) {
     const cosines = state.cosines;
     if (state.view === "seriesTerm")
-        return { ...series, cosines, cut: cosines, weights: series.weights.map((weight, i) => series.stops[i] === selection ? weight : [0, 0, 0, 0]) };
+        return { ...series, cosines, cut: cosines, weights: series.weights.map((weight, i) => stopOf(series.stops[i]) === selection ? weight : [0, 0, 0, 0]) };
     return { ...series, cosines, cut: state.view === "partial" ? Math.min(state.cut, cosines) : cosines };
 }
 
@@ -8968,7 +9075,7 @@ function rendererSeries(colors, scalar) {
     // Solved within the stops' colors: the bounded table, a step further each time it's asked for until it settles.
     // The table isn't part of what's compared to tell whether the gradient changed; its revision is.
     if (solvesWithin() && state.view !== "seriesTerm") {
-        const bounded = withinSeries(series, colors, true);
+        const bounded = withinSeries(series, stopColors(), true);
         shown.revision = bounded.revision;
         // Its first few cosines alone are shown as they are.
         if (shown.cut === shown.cosines)
@@ -9008,18 +9115,18 @@ const seriesShows = view => view.model === "series" && (state.view === "table" |
 // The gradient as MeshShader2's renderer takes it: each stop a point, held out to its spread. The thin plate
 // spline, the cosine series and the averages have the stops' points alone, and what's made from them.
 // `part` is true for the box's one number, and "picture" for what's drawn over its gradient: the stops' territories.
-function gradientData(model, part = false) {
+function pointGradient(model, part = false) {
     const influence = part === true, territory = part === "picture" ? territoryKind() : 0;
     // For the influence, the selected stop is 1 and the others 0, in srgb-linear.
-    const colors = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : stopColors();
+    const own = influence ? state.stops.map((_, i) => [...Array(3).fill(i === selection ? 1 : 0), 1]) : stopColors(), colors = heldColors(own);
     const formula = isSpline(model) || model === "series" || mixesByShares(model);
     const points = [];
-    state.stops.forEach((stop, i) => points.push(...colors[i], ...(model === "series" || model === "bounded" ? seriesPoint(stop) : stop.p), formula ? 0 : spreadRadius(stop), 0));
+    heldPlaces().forEach((stop, i) => points.push(...colors[i], ...(model === "series" || model === "bounded" ? seriesPoint(stop) : stop.p), formula ? 0 : spreadRadius(stop), 0));
     const average = [0, 1, 2, 3].map(k => colors.length ? colors.reduce((sum, c) => sum + c[k], 0) / colors.length : 0);
     // Weights: for the sheets a shift, and for the harmonic grid what each stop's share is multiplied by. The views of
     // one stop's part in a sheet, but for its influence, show it as it is.
     const shift = !influence || state.view === "influence" ? weightShift(model) : null;
-    const weighs = model === "harmonic" && state.stops.some(stop => stop.weight);
+    const weighs = model === "harmonic" && heldPlaces().some(stop => stop.weight);
     // The series is a sum taken along rows and columns, which a shift bends, so with weights it's drawn from the grid.
     const perPixel = !influence && state.splineDrawing === "pixel" && !(shift && model === "series");
     // The whole gradient is kept to the stops' colors, if it's kept at all: not a part of it, nor one number.
@@ -9029,11 +9136,11 @@ function gradientData(model, part = false) {
         isEmpty: !points.length, average, points, segments: [], lines: [], hasTwoSidedLines: false,
         isOpaque: colors.every(c => c[3] >= 1),
         ...(shift ? { shift } : {}),
-        ...(weighs ? { pulls: state.stops.map(stop => 2 ** clamp(stop.weight ?? 0, -HARMONIC_MOST, HARMONIC_MOST)) } : {}),
+        ...(weighs ? { pulls: heldPlaces().map(stop => 2 ** clamp(stop.weight ?? 0, -HARMONIC_MOST, HARMONIC_MOST)) } : {}),
         ...(isSpline(model) ? { spline: rendererSpline(colors, influence, model), perPixel, limit: model === "spline" ? limit : null } : {}),
-        ...(isAverage(model) ? { average: { ...averageCenters(colors, model), territory }, perPixel: perPixel && (model !== "standin" || state.stops.length <= STAND_IN_MOST_AT_PIXELS) } : {}),
+        ...(isAverage(model) ? { average: { ...averageCenters(colors, model), territory, ...(territory ? { stops: own } : {}) }, perPixel: perPixel && (model !== "standin" || fewerPlaces().filter(place => place).length <= STAND_IN_MOST_AT_PIXELS) } : {}),
         ...(model === "bounded" && points.length ? {
-            series: rendererShares(colors, territory), perPixel, seriesGrid: seriesPart(...viewWindow()), shown: seriesPart(0, 0, 1, 1),
+            series: rendererShares(own, territory), perPixel, seriesGrid: seriesPart(...viewWindow()), shown: seriesPart(0, 0, 1, 1),
         } : {}),
         // The parts of the series' box the grid covers and the view shows. Among its mirror images the series' box
         // is the middle third of what's drawn, which only the table draws.
@@ -9044,6 +9151,8 @@ function gradientData(model, part = false) {
         } : {}),
     };
 }
+// The gradient as the renderer takes it.
+const gradientData = pointGradient;
 
 // MARK: - Colors
 
@@ -10494,7 +10603,6 @@ const VIEW_NOTES = {
     mirror: "The box's edges are mirrors, so the series doesn't end at them: past each edge is the box again, reflected, on and on across the plane. This draws the series over three boxes each way, the box itself in the middle. Each stop is a swatch where it is and a ring at each of its reflections. It's why the gradient meets each edge flat, and why a stop outside the box counts as if it were where its reflection is inside. With Stops outside set to The box grows, the series' box is bigger than the box, which is outlined inside it, and the mirrors are at the bigger box's edges. The other boxes show their gradients.",
     relaxation: "The harmonic model's finest grid, started from the stops' average color and relaxed without the pyramid: each step moves every texel toward the average of its four neighbors. A color moves out at most a texel a step, and more slowly the further it's gone: twice as far takes about four times the steps, so a fine grid would take hundreds of thousands to settle. That's why the solve starts coarse. Weights aren't in it: they take a second solve. The other boxes show their gradients.",
 };
-
 // MARK: - Overlay
 
 const ACCENT = "#0a84ff";
@@ -10502,7 +10610,6 @@ const ACCENT = "#0a84ff";
 // A stop can be outside the box, which CSS allows, so each box's overlay reaches this many CSS pixels past it on
 // every side: editor.css has the same number.
 const REACH = 28;
-const boxSize = view => [view.stage.clientWidth, view.stage.clientHeight];
 
 // Whether a stop has been dragged out past what the overlay shows, and goes when it's let go.
 function outside(view, [x, y]) {
@@ -10510,6 +10617,10 @@ function outside(view, [x, y]) {
     const limit = REACH - 4;
     return x * width < -limit || x * width > width + limit || y * height < -limit || y * height > height + limit;
 }
+
+// MARK: - The models' parts of the overlay
+
+const boxSize = view => [view.stage.clientWidth, view.stage.clientHeight];
 
 // A line that shows on light and dark colors: white over dark.
 function strokeTwice(ctx, path, dash = []) {
@@ -10545,7 +10656,7 @@ function drawSplineParts(view, ctx, size) {
     const radius = spline.scale * shorter;
     if (view.model === "spline" && state.normalization && spline.centers.length) {
         const middle = toPixels([0, 0]);
-        for (const center of spline.centers.filter((_, i) => !spline.rings[i])) {
+        for (const center of spline.centers.filter((_, i) => !spline.rings[i] && spline.stops[i] < state.stops.length)) {
             strokeTwice(ctx, () => {
                 ctx.moveTo(...middle);
                 ctx.lineTo(...toPixels(center));
@@ -10573,11 +10684,12 @@ function drawSplineParts(view, ctx, size) {
     // In tension, the distance from each stop at which its plate gives way to a skin: 1 over its tension. With a
     // tension for each stop, a line to the nearest stop, which sets it.
     if (view.model === "spline" && state.reach && spline.tension) {
-        const own = spline.centers.map((center, i) => ({ center, i })).filter(({ i }) => !spline.rings[i]);
+        const own = spline.centers.map((center, i) => ({ center, i })).filter(({ i }) => !spline.rings[i] && spline.stops[i] < state.stops.length);
         for (const { center, i } of own) {
             const at = toPixels(center);
-            if (state.tensionIn === "nearest" && own.length > 1) {
-                const nearest = own.filter(other => other.i !== i).reduce((best, other) =>
+            const others = spline.centers.map((center, i) => ({ center, i })).filter(other => other.i !== i && !spline.rings[other.i] && !isAlong(spline.stops[other.i], spline.stops[i]));
+            if (state.tensionIn === "nearest" && others.length) {
+                const nearest = others.reduce((best, other) =>
                     Math.hypot(other.center[0] - center[0], other.center[1] - center[1]) < Math.hypot(best.center[0] - center[0], best.center[1] - center[1]) ? other : best);
                 strokeTwice(ctx, () => {
                     ctx.moveTo(...at);
@@ -10770,7 +10882,7 @@ const takesDiscs = model => model === "series" || model === "spline" || model ==
 const hasSpread = view => view.model === "biharmonic" || view.model === "harmonic" || (takesDiscs(view.model) && state.seriesStops === "disc");
 
 // Whether a later stop is in a stop's place, and is the one the averages use there.
-const isReplaced = i => state.stops.some((other, j) => j > i && other.p[0] === state.stops[i].p[0] && other.p[1] === state.stops[i].p[1]);
+const isReplaced = (i, places = heldPlaces()) => places.some((other, j) => j > i && other.p[0] === places[i].p[0] && other.p[1] === places[i].p[1]);
 
 // The point whose mix is shown: the last one the pointer was over in any box. It's the page's own, not the link's.
 let mixAt = [0.5, 0.5];
@@ -10785,14 +10897,13 @@ function drawMix(view, ctx, toPixels) {
     const at = toPixels(mixAt);
     if (view.model === "shadowed") {
         const [sx, sy] = boxScale(), turns = 180;
+        const held = heldPlaces(), places = held.map((place, i) => ({ ...place, i, pull: placePull(place, view.model) })).filter(({ i }) => !isReplaced(i, held)), colors = heldColors();
         const seen = Array.from({ length: turns }, (_, d) => {
             const angle = 2 * Math.PI * (d + 0.5) / turns, x = Math.cos(angle), y = Math.sin(angle);
             let nearest = 0, stop = -1;
-            state.stops.forEach((other, i) => {
-                if (isReplaced(i))
-                    return;
+            places.forEach(({ i, ...other }) => {
                 const offset = [(other.p[0] - mixAt[0]) * sx, (other.p[1] - mixAt[1]) * sy];
-                const near = (offset[0] * x + offset[1] * y) / Math.max(offset[0] ** 2 + offset[1] ** 2, 1e-12) * stopPull(other);
+                const near = (offset[0] * x + offset[1] * y) / Math.max(offset[0] ** 2 + offset[1] ** 2, 1e-12) * other.pull;
                 if (near > nearest)
                     [nearest, stop] = [near, i];
             });
@@ -10810,8 +10921,10 @@ function drawMix(view, ctx, toPixels) {
             ctx.moveTo(...at);
             ctx.lineTo(...edge);
             ctx.lineTo(...seen[(d + 1) % turns].edge);
-            ctx.fillStyle = swatchColor(state.stops[stop].color, 0.75);
+            ctx.globalAlpha = 0.75;
+            ctx.fillStyle = heldPlaces()[stop].mix ? cssColor(appearance(colors[stop], state.space)) : swatchColor(state.stops[stop].color);
             ctx.fill();
+            ctx.globalAlpha = 1;
         });
         strokeTwice(ctx, () => {
             seen.forEach(({ edge }, d) => d ? ctx.lineTo(...edge) : ctx.moveTo(...edge));
@@ -10865,14 +10978,20 @@ function drawMixShares(view, ctx, toPixels) {
     });
 }
 
+// Shares of the places as shares of the stops their colors are from.
+function toStops(shares) {
+    const each = state.stops.map(() => 0), held = heldPlaces();
+    shares.forEach((share, i) => mixOf(i, held).forEach(([stop, part]) => each[stop] += share * part));
+    return each;
+}
+
 // The shares of the average the balanced average's mix is drawn to, at a point.
 function drawnTo(p) {
     const [sx, sy] = boxScale();
-    const near = state.stops.map((stop, i) => isReplaced(i) ? 0 : stopPull(stop) / Math.max(Math.hypot((stop.p[0] - p[0]) * sx, (stop.p[1] - p[1]) * sy), 1e-6)), most = Math.max(...near);
+    const near = heldPlaces().map((stop, i, held) => isReplaced(i, held) ? 0 : placePull(stop, "standin") / Math.max(Math.hypot((stop.p[0] - p[0]) * sx, (stop.p[1] - p[1]) * sy), 1e-6)), most = Math.max(...near);
     const shares = near.map(v => (v / most) ** STAND_IN_POWER), total = shares.reduce((a, b) => a + b, 0);
-    return shares.map(v => v / total);
+    return toStops(shares.map(v => v / total));
 }
-
 // Each stop as a swatch of its color, and the selected stop's spread as a dashed circle.
 function drawOverlay(view) {
     const canvas = view.overlay;
@@ -11015,7 +11134,7 @@ function colorAt(p) {
     }
     const mix = ["bounded", "standin", "shadowed"].find(model => state.models.includes(model));
     if (mix) {
-        const colors = stopColors(), color = mix === "bounded" ? mixed(boundedSharesAt(p), colors) : averageColor(averageCenters(colors, mix), p);
+        const colors = stopColors(), color = mix === "bounded" ? mixed(boundedSharesAt(p), colors) : averageColor(averageCenters(heldColors(colors), mix), p);
         const { rgb, alpha } = appearance(color, state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
@@ -11146,6 +11265,8 @@ for (const view of views) {
 
 // MARK: - Controls
 
+// MARK: - The models' controls
+
 // What each choice of Past the stops does, which its help says for the one chosen.
 const LIMIT_HELP = {
     none: "Nothing is done: the colors are clipped or gamut mapped to draw them.",
@@ -11262,10 +11383,7 @@ for (const row of settingRows.keys()) {
     });
 }
 
-function updateControls() {
-    updateCommonControls();
-    $("showStops").checked = state.showStops;
-    $("stopSize").value = state.stopSize;
+function updateModelControls() {
     $("splineDrawing").value = state.splineDrawing;
     const formulas = ["spline", "series", "average", "shadowed", "definition", "standin", "bounded"].some(model => state.models.includes(model));
     $("splineDrawingRow").hidden = !formulas;
@@ -11351,93 +11469,9 @@ function updateControls() {
         + (state.tensionIn === "nearest"
             ? `Each stop's tension is ${state.tension} over the distance to its nearest stop, the one the dotted line joins it to, so its circle is ${(100 / state.tension).toPrecision(2)}% of the way there. Bring two stops together and both circles shrink with them: the pair then colors less and less of the box, and the other stops' colors fill in.`
             : "With one tension every stop's circle is the same size, however near its neighbors are.");
-    updateStopList();
     updateAffected();
-
-    const selected = selection !== null ? state.stops[selection] : null;
-    $("stopFields").disabled = !selected;
-    $("deleteStop").disabled = !selected;
-    $("clearStops").disabled = !state.stops.length;
-    $("stopHeading").classList.toggle("none", !selected);
-    $("stopTitle").textContent = selected ? `Stop ${selection + 1}` : state.stops.length ? "No stop selected" : "No stops";
-    if (!selected) {
-        for (const id of ["stopText", "stopX", "stopY", "stopWeight"])
-            $(id).value = "";
-        $("spreadValue").textContent = "";
-        return;
-    }
-    if (document.activeElement !== $("stopText"))
-        $("stopText").value = selected.color;
-    $("stopPicker").value = hexColor(selected.color);
-    for (const [id, axis] of [["stopX", 0], ["stopY", 1]]) {
-        if (document.activeElement !== $(id))
-            $(id).value = Math.round(selected.p[axis] * 1000) / 10;
-    }
-    if (document.activeElement !== $("stopWeight"))
-        $("stopWeight").value = selected.weight ?? 0;
-    $("spread").value = selected.spread;
-    $("spreadValue").textContent = selected.spread + "%";
 }
 
-// Each stop as a chip that selects it.
-function updateStopList() {
-    const list = $("stopList");
-    if (list.children.length !== state.stops.length) {
-        list.replaceChildren(...state.stops.map((_, index) => {
-            const button = document.createElement("button");
-            button.className = "chip";
-            button.append(document.createElement("span"));
-            button.addEventListener("click", () => {
-                selection = index;
-                changed();
-            });
-            return button;
-        }));
-    }
-    state.stops.forEach((stop, index) => {
-        const button = list.children[index];
-        button.firstChild.style.background = swatchColor(stop.color);
-        button.title = `Stop ${index + 1}: ${stop.color}`;
-        button.classList.toggle("selected", index === selection);
-    });
-}
-
-$("stopPicker").addEventListener("input", () => {
-    if (selection === null)
-        return;
-    state.stops[selection].color = pickedColor($("stopPicker"));
-    $("stopText").value = state.stops[selection].color;
-    changed();
-});
-$("stopText").addEventListener("input", () => {
-    if (selection === null || !parseColor($("stopText").value.trim()))
-        return;
-    state.stops[selection].color = $("stopText").value.trim();
-    changed();
-});
-$("stopText").addEventListener("change", () => updateControls());
-// A new stop goes in the middle of the box, or beside the selected one, in the color there.
-$("addStop").addEventListener("click", () => {
-    const near = selection !== null ? state.stops[selection].p : null;
-    const p = near ? [clamp(near[0] + 0.08, 0.02, 0.98), clamp(near[1] + 0.08, 0.02, 0.98)] : [0.5, 0.5];
-    selection = addStop(p);
-    changed();
-});
-for (const [id, axis] of [["stopX", 0], ["stopY", 1]]) {
-    $(id).addEventListener("change", () => {
-        const value = parseFloat($(id).value);
-        if (selection !== null && Number.isFinite(value))
-            state.stops[selection].p[axis] = clamp(value, -100, 200) / 100;
-        changed();
-    });
-}
-$("stopWeight").addEventListener("input", () => {
-    const value = parseFloat($("stopWeight").value);
-    if (selection === null || !Number.isFinite(value))
-        return;
-    state.stops[selection].weight = value || null;
-    changed();
-});
 $("splineDrawing").addEventListener("change", () => {
     state.splineDrawing = $("splineDrawing").value;
     changed();
@@ -11603,6 +11637,97 @@ $("pushes").addEventListener("change", () => {
 });
 $("reach").addEventListener("change", () => {
     state.reach = $("reach").checked;
+    changed();
+});
+function updateControls() {
+    updateCommonControls();
+    $("showStops").checked = state.showStops;
+    $("stopSize").value = state.stopSize;
+    updateModelControls();
+    updateStopList();
+
+    const selected = selection !== null ? state.stops[selection] : null;
+    $("stopFields").disabled = !selected;
+    $("deleteStop").disabled = !selected;
+    $("clearStops").disabled = !state.stops.length;
+    $("stopHeading").classList.toggle("none", !selected);
+    $("stopTitle").textContent = selected ? `Stop ${selection + 1}` : state.stops.length ? "No stop selected" : "No stops";
+    if (!selected) {
+        for (const id of ["stopText", "stopX", "stopY", "stopWeight"])
+            $(id).value = "";
+        $("spreadValue").textContent = "";
+        return;
+    }
+    if (document.activeElement !== $("stopText"))
+        $("stopText").value = selected.color;
+    $("stopPicker").value = hexColor(selected.color);
+    for (const [id, axis] of [["stopX", 0], ["stopY", 1]]) {
+        if (document.activeElement !== $(id))
+            $(id).value = Math.round(selected.p[axis] * 1000) / 10;
+    }
+    if (document.activeElement !== $("stopWeight"))
+        $("stopWeight").value = selected.weight ?? 0;
+    $("spread").value = selected.spread;
+    $("spreadValue").textContent = selected.spread + "%";
+}
+
+// Each stop as a chip that selects it.
+function updateStopList() {
+    const list = $("stopList");
+    if (list.children.length !== state.stops.length) {
+        list.replaceChildren(...state.stops.map((_, index) => {
+            const button = document.createElement("button");
+            button.className = "chip";
+            button.append(document.createElement("span"));
+            button.addEventListener("click", () => {
+                selection = index;
+                changed();
+            });
+            return button;
+        }));
+    }
+    state.stops.forEach((stop, index) => {
+        const button = list.children[index];
+        button.firstChild.style.background = swatchColor(stop.color);
+        button.title = `Stop ${index + 1}: ${stop.color}`;
+        button.classList.toggle("selected", index === selection);
+    });
+}
+
+$("stopPicker").addEventListener("input", () => {
+    if (selection === null)
+        return;
+    state.stops[selection].color = pickedColor($("stopPicker"));
+    $("stopText").value = state.stops[selection].color;
+    changed();
+});
+$("stopText").addEventListener("input", () => {
+    if (selection === null || !parseColor($("stopText").value.trim()))
+        return;
+    state.stops[selection].color = $("stopText").value.trim();
+    changed();
+});
+$("stopText").addEventListener("change", () => updateControls());
+// A new stop goes in the middle of the box, or beside the selected one, in the color there.
+$("addStop").addEventListener("click", () => {
+    const near = selection !== null ? state.stops[selection].p : null;
+    const p = near ? [clamp(near[0] + 0.08, 0.02, 0.98), clamp(near[1] + 0.08, 0.02, 0.98)] : [0.5, 0.5];
+    selection = addStop(p);
+    changed();
+});
+for (const [id, axis] of [["stopX", 0], ["stopY", 1]]) {
+    $(id).addEventListener("change", () => {
+        const value = parseFloat($(id).value);
+        if (selection !== null && Number.isFinite(value))
+            state.stops[selection].p[axis] = clamp(value, -100, 200) / 100;
+        changed();
+    });
+}
+$("stopWeight").addEventListener("input", () => {
+    const value = parseFloat($("stopWeight").value);
+    if (selection === null || !Number.isFinite(value))
+        return;
+    state.stops[selection].weight = value || null;
     changed();
 });
 $("stopSize").addEventListener("change", () => {
@@ -12137,12 +12262,7 @@ function cssText() {
         return splineCSS();
     // The series is the biharmonic model, and it and the averages have nothing for a spread to do.
     const grid = model === "biharmonic" || model === "harmonic" || (takesDiscs(model) && state.seriesStops === "disc");
-    // The series' tension is made up too: a number after the model.
-    const name = ({ series: "biharmonic", definition: "bounded-spline", standin: "balanced" }[model] ?? model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "")
-        // The series is solved within the stops' colors component by component either way.
-        + (model === "spline" || model === "series" ? { none: "", clamp: " clamped", ease: " eased", within: " within", hull: model === "spline" ? " within-hull" : " within" }[state.limit] : "")
-        + ((model === "series" || model === "bounded") && state.outside === "grow" ? " grow" : "");
-    return `background-image: freeform-gradient(${[`${name} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid, true))].join(",\n    ")});`;
+    return `background-image: freeform-gradient(${[`${modelCSS(model)} in ${state.space}`, ...state.stops.map(stop => stopText(stop, grid, true))].join(",\n    ")});`;
 }
 
 // MARK: - More under each box and the pointer
@@ -12163,7 +12283,7 @@ EXTRA.scalarValue = v => (state.view === "pull" || state.view === "wave") && v <
 function pushesOf(model, component) {
     if (!state.stops.length || (showsPart(model) && state.view !== "terms"))
         return null;
-    const each = state.stops.map(({ p }) => ({ p, push: 0, added: false }));
+    const each = heldPlaces().map(({ p }) => ({ p, push: 0, added: false }));
     if (isSpline(model)) {
         const spline = model === "definition" ? viewDefinition() : viewSpline(currentSpline());
         const shift = weightShift(model), [sx, sy] = spline.boxScale;
@@ -12192,8 +12312,7 @@ EXTRA.sheetMarks = ({ view, ctx, project, scalar, component, range: [low, high],
     // The views of one number that isn't a share have nothing for a stop to be the height of.
     if (scalar && state.view !== "influence")
         return items;
-    const colors = stopColors();
-    const heightOf = i => scalar ? (i === selection ? 1 : 0) : (straightComponent(colors[i], component, state.space) - low) / (high - low);
+    const held = heldColors(), heightOf = i => scalar ? (i === selection ? 1 : 0) : (straightComponent(held[i], component, state.space) - low) / (high - low);
     if (state.showStops) {
         state.stops.forEach((stop, i) => {
             if (!inBox(stop.p))
@@ -12227,10 +12346,10 @@ EXTRA.sheetMarks = ({ view, ctx, project, scalar, component, range: [low, high],
         if (!inBox(p) || length < 3 || (added && !state.addedPoints && state.view !== "rounds"))
             return;
         // Pushed up, it starts at the sheet, and pushed down it ends there, so either way it's over the sheet.
-        const [x, y, depth] = project(...p, added ? heightAt(p) : heightOf(i)), gap = added ? 1 : 6, head = Math.min(6, length * 0.6);
+        const [x, y, depth] = project(...p, added ? heightAt(p) : heightOf(i)), thin = added || i >= state.stops.length, gap = thin ? 1 : 6, head = Math.min(6, length * 0.6);
         const tip = push > 0 ? y - gap - length : y - gap, tail = push > 0 ? y - gap : y - gap - length, back = push > 0 ? head : -head;
         items.push({ depth: depth + 0.05, draw: () => {
-            for (const [style, width] of [["rgba(255, 255, 255, 0.85)", added ? 3 : 5], [push > 0 ? "#e8710a" : "#1a73e8", added ? 1.25 : 2.5]]) {
+            for (const [style, width] of [["rgba(255, 255, 255, 0.85)", thin ? 3 : 5], [push > 0 ? "#e8710a" : "#1a73e8", thin ? 1.25 : 2.5]]) {
                 ctx.strokeStyle = style;
                 ctx.lineWidth = width;
                 ctx.lineCap = "round";
@@ -12311,8 +12430,7 @@ function drawRule(view, canvas, note) {
 // the same: how far it is, less how far it is from the rest of the mix, and what the average it's drawn to has to say.
 // They're the slope of what standInShares() makes least, in its units, the distance to the nearest stop.
 function balanceAt(p) {
-    const own = state.stops.map((_, i) => i).filter(i => !isReplaced(i));
-    const { boxScale: [sx, sy], options, centers, pulls } = averageCenters(stopColors(), "standin");
+    const held = heldPlaces(), { boxScale: [sx, sy], options, centers, pulls, own } = averageCenters(heldColors(), "standin");
     const shares = standInShares({ boxScale: [sx, sy], options, centers, pulls }, p);
     const distances = centers.map(([x, y]) => Math.hypot(x - p[0] * sx, y - p[1] * sy)), near = Math.min(...distances);
     if (near <= 1e-6 || centers.length < 2)
@@ -12321,12 +12439,21 @@ function balanceAt(p) {
     const blend = standBlend * far.reduce((sum, v) => sum + v ** -4, 0) ** (-standReach / 4);
     const nearness = far.map((v, i) => STAND_IN_POWER * Math.log(pulls[i] / v)), top = Math.max(...nearness);
     const all = Math.log(nearness.reduce((sum, v) => sum + Math.exp(v - top), 0)) + top;
-    return centers.map((a, i) => {
+    const rows = centers.map((a, i) => {
         const distance = 2 * far[i] ** standReach;
         const apart = -2 * centers.reduce((sum, b, j) => sum + shares[j] * (Math.hypot(a[0] - b[0], a[1] - b[1]) / near) ** standReach, 0);
         const average = blend * (Math.log(Math.max(shares[i], 1e-300)) - nearness[i] + all);
         return { stop: own[i], share: shares[i], distance, apart, average };
     });
+    if (rows.length <= state.stops.length)
+        return rows;
+    // A stop on a line has parts of the places along it, and its numbers are theirs, by how much of its share each is.
+    return state.stops.map((_, stop) => {
+        const parts = rows.map(row => ({ ...row, part: row.share * (mixOf(row.stop, held).find(([own]) => own === stop)?.[1] ?? 0) }));
+        const share = parts.reduce((sum, { part }) => sum + part, 0);
+        const whole = name => parts.reduce((sum, row) => sum + row.part * row[name], 0) / share;
+        return { stop, share, distance: whole("distance"), apart: whole("apart"), average: whole("average") };
+    }).filter(({ share }) => share > 1e-12);
 }
 
 function drawBalance(view, canvas, note) {
@@ -12378,7 +12505,7 @@ EXTRA.drawPanel = view => {
 
 // What drawing a box takes, on the CPU and on the GPU.
 function workText(view) {
-    const { model, renderer } = view, count = state.stops.length;
+    const { model, renderer } = view, count = model === "standin" ? fewerPlaces().filter(place => place).length : heldPlaces().length, ones = count > state.stops.length ? "place" : "stop";
     if (!count || !renderer.gradient)
         return "";
     const levels = renderer.levels, texels = levels.reduce((sum, level) => sum + level.width * level.height, 0);
@@ -12403,13 +12530,13 @@ function workText(view) {
     }
     if (model === "bounded") {
         const { N, steps, groups } = boundedShares();
-        return `The CPU solves ${some(count, "sheet")} together, ${some(steps, "step")} so far over a ${N} × ${N} grid, when a stop moves, and nothing when a color or a weight changes. The GPU adds up ${N * groups} products at ${where}, ${N} for every four stops, then mixes the ${some(count, "color")}.`;
+        return `The CPU solves ${some(state.stops.length, "sheet")} together, ${some(steps, "step")} so far over a ${N} × ${N} grid, when a stop moves, and nothing when a color or a weight changes. The GPU adds up ${N * groups} products at ${where}, ${N} for every four stops, then mixes the ${some(state.stops.length, "color")}.`;
     }
     if (model === "standin")
-        return `The CPU solves nothing. The GPU solves a problem of its own at ${where}: up to ${STAND_IN_ROUNDS} rounds, each solving for the stops that still have a share there, of ${count}.`;
+        return `The CPU solves nothing. The GPU solves a problem of its own at ${where}: up to ${STAND_IN_ROUNDS} rounds, each solving for the ${ones}s that still have a share there, of ${count}.`;
     if (model === "shadowed")
-        return `The CPU solves nothing. The GPU looks in ${state.shadowDirections} directions at ${where}, and weighs up ${some(count, "stop")} in each: ${(state.shadowDirections * count).toLocaleString()} in all.`;
-    return `The CPU solves nothing. The GPU weighs up ${some(count, "stop")} by distance at ${where}.`;
+        return `The CPU solves nothing. The GPU looks in ${state.shadowDirections} directions at ${where}, and weighs up ${some(count, ones)} in each: ${(state.shadowDirections * count).toLocaleString()} in all.`;
+    return `The CPU solves nothing. The GPU weighs up ${some(count, ones)} by distance at ${where}.`;
 }
 
 // The spline's and the series' own views need their boxes, and those of one stop a selected stop.
@@ -12473,7 +12600,7 @@ function coefficientsText(spline) {
     const center = spline.origin.map((v, axis) => `${(100 * v / spline.boxScale[axis]).toFixed(1)}%`).join(" ");
     // A stop's weights are its own place's and its ring's together.
     const byStop = new Map();
-    spline.stops.forEach((stop, i) => stop >= 0 && byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + spline.centers[i][2 + k])));
+    spline.stops.map(place => place >= 0 ? stopOf(place) : -1).forEach((stop, i) => stop >= 0 && byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + spline.centers[i][2 + k])));
     const ringed = (spline.rings ?? []).filter((ring, i) => ring && !spline.held?.[i]).length;
     return [
         (spline.tension ? `In tension, ${state.tension}${state.tensionIn === "stops" ? " in the stops' scale" : state.tensionIn === "nearest" ? " over each stop's distance to its nearest stop" : ""}: U is K0(x) + ln(x / 2) + γ with x the tension times the distance, the linear part is a alone, and further from a stop than ${state.tensionIn === "nearest" ? `${(100 / state.tension).toPrecision(2)}% of the way to its nearest stop` : `${(100 / boxTension()).toPrecision(2)}% of the box's shorter side`} it's the harmonic model's skin. ` : "")
@@ -12491,7 +12618,7 @@ function coefficientsText(spline) {
 function seriesText() {
     const { series, table, kept } = currentSeries();
     const cosines = state.cosines, cut = state.view === "partial" ? Math.min(state.cut, cosines) : cosines;
-    const colors = stopColors();
+    const colors = heldColors();
     let off = 0;
     series.places.forEach(([x, y], i) => {
         const at = [x / series.size[0], y / series.size[1]], color = withinColor(tableColor(table, cosines, cut, at), cut === cosines ? kept : null, at);
@@ -12500,10 +12627,10 @@ function seriesText() {
     const labels = sheetHeights(state.space).map(height => height.short);
     const digits = value => Math.abs(value) >= 100 ? 1 : Math.abs(value) >= 10 ? 2 : 3;
     const row = (name, values) => [name, ...values.map(value => (value < 0 ? "−" : "") + Math.abs(value).toFixed(digits(value)))].join("\t");
-    const outside = series.stops.filter((_, i) => series.moved[i] && !series.rings[i]).map(stop => stop + 1);
+    const outside = series.stops.filter((_, i) => series.moved[i] && !series.rings[i] && series.stops[i] < state.stops.length).map(stop => stop + 1);
     // A stop's weights are its own place's and its ring's together.
     const byStop = new Map();
-    series.stops.forEach((stop, i) => byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + series.weights[i][k])));
+    series.stops.map(stopOf).forEach((stop, i) => byStop.set(stop, (byStop.get(stop) ?? [0, 0, 0, 0]).map((v, k) => v + series.weights[i][k])));
     const ringed = series.rings.filter(ring => ring).length;
     const [sx, sy] = boxScale();
     const least = openEdges() ? 2 : 1;
@@ -12610,11 +12737,11 @@ function moreNumbers(view, readout) {
 // to a fit. The shares add up to 1.
 let fittedShares = null;
 function shareSplines() {
-    const key = JSON.stringify([state.stops.map(stop => [stop.p, stop.spread]), state.width, state.height, state.tension, state.tensionIn, state.seriesStops]);
+    const key = JSON.stringify([heldPlaces().map(place => [place.p, place.spread, place.mix]), state.width, state.height, state.tension, state.tensionIn, state.seriesStops]);
     if (fittedShares?.key !== key) {
         const splines = [];
         for (let first = 0; first < state.stops.length; first += 4)
-            splines.push(fitSpline(state.stops.map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0))));
+            splines.push(fitSpline(heldUnits(first)));
         fittedShares = { key, splines };
     }
     return fittedShares.splines;
@@ -12647,11 +12774,11 @@ function mostPast(model) {
 // four stops to a fit.
 let fittedSeriesShares = null;
 function shareTables() {
-    const key = JSON.stringify([state.stops.map(stop => [stop.p, stop.spread]), state.width, state.height, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
+    const key = JSON.stringify([heldPlaces().map(place => [place.p, place.spread, place.mix]), state.width, state.height, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
     if (fittedSeriesShares?.key !== key) {
         const tables = [];
         for (let first = 0; first < state.stops.length; first += 4)
-            tables.push(seriesTable(fitSeries(state.stops.map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0))), state.cosines));
+            tables.push(seriesTable(fitSeries(heldUnits(first)), state.cosines));
         fittedSeriesShares = { key, tables };
     }
     return fittedSeriesShares.tables;
@@ -12676,7 +12803,7 @@ function sharesAt(model, p) {
     // The average of colors that are 1 for one stop and 0 for the others is that stop's share.
     const shares = [];
     for (let first = 0; first < count; first += 4)
-        shares.push(...averageColor(averageCenters(state.stops.map((_, i) => [0, 1, 2, 3].map(k => i === first + k ? 1 : 0)), model), p));
+        shares.push(...averageColor(averageCenters(heldUnits(first), model), p));
     return shares.slice(0, count);
 }
 
@@ -12688,6 +12815,13 @@ EXTRA.sample = (view, p) => {
     return shares ? [`Each stop's share: ${shares.map((share, i) => `${i + 1}: ${Math.round(share * 100)}%`).join(", ")}`] : [];
 };
 
+// A model's name in made-up CSS, with its settings. The series' tension is made up too: a number after the model.
+function modelCSS(model) {
+    return ({ series: "biharmonic", definition: "bounded-spline", standin: "balanced" }[model] ?? model) + (takesDiscs(model) && state.tension ? ` tension ${state.tension}${model === "spline" && state.tensionIn === "nearest" ? " nearest" : state.tensionIn !== "box" ? " stops" : ""}` : "")
+        // The series is solved within the stops' colors component by component either way.
+        + (model === "spline" || model === "series" ? { none: "", clamp: " clamped", ease: " eased", within: " within", hull: model === "spline" ? " within-hull" : " within" }[state.limit] : "")
+        + ((model === "series" || model === "bounded") && state.outside === "grow" ? " grow" : "");
+}
 // MARK: - URL fragment
 
 function encodeState() {

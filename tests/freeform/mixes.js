@@ -289,3 +289,11 @@ test("the bounded biharmonic comes to the same shares however its stops got ther
         t.below(difference(dragged, sample()), 0.01, `${place}: the most a share differs, after ${steps} steps`);
     }
 });
+
+test("a bounded spline that runs out of points to add says so", async t => {
+    await preset("Six stops");
+    // Two rows of stops close beside each other, in opposite colors, ask for more than any handful does.
+    state.stops = Array.from({ length: 60 }, (_, i) => ({ p: [0.02 + 0.96 * (i % 30) / 29, i < 30 ? 0.5 : 0.505], color: ["red", "blue"][(i + (i >= 30)) % 2], spread: 0, weight: null }));
+    const spline = fitSpline(heldColors(), "hull", true), { hull, finished } = spline.within;
+    t.ok(hull.holds < 600 || !finished, `${hull.holds} holds, finished: ${finished}`);
+});
