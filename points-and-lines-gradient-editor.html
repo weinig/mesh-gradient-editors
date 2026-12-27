@@ -5840,7 +5840,8 @@ const modelsState = () => ({
 // - `turns`, `strength`, `without` and `reach`, along a curve with a color on each side: see Jumps.
 //
 // An editor also gives the stops themselves, with colorStops(), whether one is selected, with isChosen(i), and the curves
-// that have a color on each side, with heldJumps(), or null for none.
+// that have a color on each side, with heldJumps(), or null for none, and where those
+// cross, with heldCrossings().
 //
 // The stops' colors, and each place's, as the renderer takes them.
 const stopColors = () => rendererColors(colorStops().map(stop => interpolationComponents(stop.color)));
@@ -5883,8 +5884,18 @@ const ownPlaces = () => heldJumps() ? 0 : colorStops().length;
 //
 // heldJumps() has each curve as its `flat` pieces, [x0, y0, x1, y1] in units of the box's shorter side, its `blur`, the
 // stops that are its `left` and `right`, and its `strength`, 0 to 1. A place on a curve has its `turns`, one for each
-// curve, `without`, the mix of the other curves' colors there, which a weak curve's give way to, and `reach`, the way
-// along the curve to halfway to the next place, and `crossing`, how far it is to where another curve crosses its own.
+// curve, `without`, the mix of the other curves' colors there, which a weak curve's give way to, `reach`, the way along
+// the curve to halfway to the next place, `along`, how far along its curve it is, and `crossing`, how far it is to where
+// another curve crosses its own. A curve is `closed` or not.
+//
+// Where curves cross, there's a color between each two of them, and the jumps leave the sheet to be a different one along
+// each way out of there. It can't be all of them at one point, and it swings near there trying. So each crossing has a term
+// too, that goes around it from what one way asks for to what the next does, and fades out with distance. The sheet is
+// then held to the same color along every way. heldCrossings() has each as where it is, `at`, the most `blur` of its
+// curves, and its `ways`, by `angle`, each with a place's `mix` and `turns` just along it.
+//
+// And the sheet is torn along the curves, so its slope can be different on either side, as in the grid. One that isn't
+// carries a slope inside a closed curve on outside it. So each place's stretch of its curve has a fold: see Folds.
 function curveTurn({ flat, blur }, [x, y], own = -1) {
     let total = 0;
     for (let i = 0; i < flat.length; ++i) {
@@ -5904,23 +5915,219 @@ function curveTurn({ flat, blur }, [x, y], own = -1) {
 // How much each curve's turn adds to a color.
 const jumpSizes = colors => heldJumps().map(({ left, right, strength }) => colors[left].map((v, k) => strength * (v - colors[right][k])));
 
+const jumpsOf = (sizes, turns) => [0, 1, 2, 3].map(k => sizes.reduce((sum, size, j) => sum + size[k] * turns[j], 0));
+
 // The places' colors as a sheet is held to them.
 function sheetColors(colors = stopColors()) {
+    const left = unfoldedColors(colors);
+    if (!heldJumps())
+        return left;
+    const folds = foldsFor(colors), [sx, sy] = boxScale();
+    return left.map((color, i) => {
+        const { p } = heldPlaces()[i], folded = foldsAt(folds, [p[0] * sx, p[1] * sy]);
+        return color.map((v, k) => v - folded[k]);
+    });
+}
+
+// The same before the folds.
+function unfoldedColors(colors) {
     const held = heldColors(colors);
     if (!heldJumps())
         return held;
-    const sizes = jumpSizes(colors), places = heldPlaces();
-    return held.map((color, i) => color.map((v, k) => v - sizes.reduce((sum, size, j) => sum + size[k] * places[i].turns[j], 0)));
+    const sizes = jumpSizes(colors), places = heldPlaces(), crossings = crossingColors(colors), [sx, sy] = boxScale();
+    return held.map((color, i) => {
+        const { p, turns } = places[i], jumps = jumpsOf(sizes, turns), around = crossingsAt(crossings, [p[0] * sx, p[1] * sy]);
+        return color.map((v, k) => v - jumps[k] - around[k]);
+    });
 }
 
-// What the jumps add at a point in units of the box's shorter side.
-function jumpsAt(p, colors = stopColors()) {
-    const sizes = jumpSizes(colors), turns = heldJumps().map(curve => curveTurn(curve, p));
-    return [0, 1, 2, 3].map(k => sizes.reduce((sum, size, j) => sum + size[k] * turns[j], 0));
+// How far from a crossing its term is down to half.
+const CROSSING_REACH = 0.3;
+
+// Each crossing's ways, with the way around to the next and the color asked for there, less the mean of them all around.
+function crossingColors(colors) {
+    const sizes = jumpSizes(colors);
+    return heldCrossings().map(({ at, blur, ways }) => {
+        const asked = ways.map(({ mix, turns }) => {
+            const jumps = jumpsOf(sizes, turns);
+            return mixed(mix.map(([, share]) => share), mix.map(([stop]) => colors[stop])).map((v, k) => v - jumps[k]);
+        });
+        const gaps = ways.map(({ angle }, i) => i + 1 < ways.length ? ways[i + 1].angle - angle : ways[0].angle + 2 * Math.PI - angle);
+        const mean = [0, 1, 2, 3].map(k => asked.reduce((sum, color, i) => sum + (color[k] + asked[(i + 1) % asked.length][k]) / 2 * gaps[i], 0) / (2 * Math.PI));
+        return { at, blur, ways: ways.map(({ angle }, i) => ({ angle, gap: Math.max(gaps[i], 1e-6), color: asked[i].map((v, k) => v - mean[k]) })) };
+    });
 }
+
+// What the crossings add at a point, in the same units as jumpsAt(). It eases from one way to the next, so that there's no
+// crease where a curve ends or bends away from its way.
+function crossingsAt(crossings, [x, y]) {
+    const total = [0, 0, 0, 0];
+    for (const { at, blur, ways } of crossings) {
+        const dx = x - at[0], dy = y - at[1], square = dx * dx + dy * dy, angle = Math.atan2(dy, dx);
+        const last = ways.findLastIndex(way => way.angle <= angle), i = last < 0 ? ways.length - 1 : last;
+        const t = clamp((angle - ways[i].angle + (last < 0 ? 2 * Math.PI : 0)) / ways[i].gap, 0, 1), eased = t * t * (3 - 2 * t);
+        const fade = square / ((square + blur * blur + 1e-12) * (1 + square / CROSSING_REACH ** 2));
+        for (let k = 0; k < 4; ++k)
+            total[k] += fade * (ways[i].color[k] * (1 - eased) + ways[(i + 1) % ways.length].color[k] * eased);
+    }
+    return total;
+}
+
+// What the jumps and the crossings add at a point in units of the box's shorter side.
+const jumpsAt = (p, colors = stopColors()) => jumpsFor(colors)(p);
+
+// The same for one set of colors, to ask about many points.
+function jumpsFor(colors) {
+    const sizes = jumpSizes(colors), curves = heldJumps(), crossings = crossingColors(colors), folds = foldsFor(colors);
+    return p => {
+        const jumps = jumpsOf(sizes, curves.map(curve => curveTurn(curve, p))), around = crossingsAt(crossings, p), folded = foldsAt(folds, p);
+        return jumps.map((v, k) => v + around[k] + folded[k]);
+    };
+}
+
+// MARK: - Folds
+
+// A fold lets a sheet's slope change across a stretch of a curve. With n the way across it, the surface a fold of 1
+// makes is
+//
+//     fold(x) = ∫ ∂²U/∂n² (x − y) dy,    U(r) = r² log r
+//
+// along the stretch. It has no jump, only a crease, and pushes nowhere. The sheet and its folds bend least, all told,
+// when there's no moment along any curve: the edge there is as free as a loose sheet of paper's. So the places' weights w
+// and the folds g are from
+//
+//     [ U   F   Q ] [ w ]   [ v ]
+//     [ Fᵀ  M   0 ] [ g ] = [ 0 ]
+//     [ Qᵀ  0   0 ] [ a ]   [ 0 ]
+//
+// where F has each fold at each place, and M the moment each makes across the middle of each other's stretch, times that
+// one's length. Only the folds are used: they're added as the jumps are, and each model fits its own sheet to what's
+// left, which for the thin plate spline is this same w and a.
+//
+// A straight piece's part has a formula. With a and b how far along it the point is from its ends, q and r how far from
+// them, h how far from its line, and θ the angle it takes up, it's a log q² − b log r² − (a − b) + 4 h θ.
+//
+// A weak curve's folds are less by its strength, and a blurred one has none, as it's not torn in the grid either.
+function foldAt([x0, y0, x1, y1], [x, y]) {
+    const length = Math.hypot(x1 - x0, y1 - y0), ax = x0 - x, ay = y0 - y, bx = x1 - x, by = y1 - y, cross = ax * by - ay * bx;
+    const a = -(ax * (x1 - x0) + ay * (y1 - y0)) / length, b = a - length;
+    return a * Math.log(ax * ax + ay * ay + 1e-30) - b * Math.log(bx * bx + by * by + 1e-30) - length + 4 * cross / length * Math.atan2(cross, ax * bx + ay * by);
+}
+
+// The moment a straight piece's fold makes at a point, across a way `n`.
+function foldMoment([x0, y0, x1, y1], [x, y], n) {
+    const length = Math.hypot(x1 - x0, y1 - y0), ux = (x1 - x0) / length, uy = (y1 - y0) / length;
+    const s = n[0] * ux + n[1] * uy, c = n[1] * ux - n[0] * uy, h = (y - y0) * ux - (x - x0) * uy;
+    const end = a => {
+        const square = a * a + h * h, across = a * h * h / (square * square);
+        const along = 2 * a / square - 4 * across, over = 6 * h / square - 4 * h ** 3 / (square * square), way = 6 * a / square - 4 * a ** 3 / (square * square);
+        return s * s * along + 2 * s * c * over - c * c * (2 * along + way);
+    };
+    const a = (x - x0) * ux + (y - y0) * uy;
+    return end(a) - end(a - length);
+}
+
+// Each fold's stretch, halfway to the places on either side of its own: its straight pieces, its length, and its middle,
+// where its moment is held to 0, and the way across the curve there. It's right in the middle, but for a joint there: the
+// moments nearby are large and nearly cancel, and anywhere else they'd cancel less the closer together the places are.
+// For the curves as they are, until they change.
+const FOLD_SHORTEST = 1e-3;
+let foldStretches = null;
+function stretchesOf(curves, places) {
+    if (foldStretches?.curves === curves)
+        return foldStretches.stretches;
+    const stretches = [];
+    curves.forEach(({ flat, blur, strength, closed }, group) => {
+        const at = places.filter(place => place.group === group).map(({ along }) => along).sort((a, b) => a - b).filter((v, i, all) => !i || v - all[i - 1] > FOLD_SHORTEST);
+        if (blur || !at.length)
+            return;
+        const ends = [0];
+        for (const [x0, y0, x1, y1] of flat)
+            ends.push(ends.at(-1) + Math.hypot(x1 - x0, y1 - y0));
+        const whole = ends.at(-1), seam = (at.at(-1) + at[0] + whole) / 2, between = at.slice(1).map((v, i) => (v + at[i]) / 2);
+        const cuts = closed ? [seam - whole, ...between, seam] : [0, ...between, whole];
+        for (let i = 0; i + 1 < cuts.length; ++i) {
+            const [first, last] = [cuts[i], cuts[i + 1]], middle = (first + last) / 2, own = [];
+            let nearest = null;
+            for (const round of closed ? [-whole, 0, whole] : [0]) {
+                flat.forEach(([x0, y0, x1, y1], k) => {
+                    const from = Math.max(first, ends[k] + round), to = Math.min(last, ends[k + 1] + round), length = ends[k + 1] - ends[k];
+                    if (to - from < 1e-7)
+                        return;
+                    const point = d => [x0 + (x1 - x0) * (d - round - ends[k]) / length, y0 + (y1 - y0) * (d - round - ends[k]) / length], away = Math.max(from - middle, middle - to);
+                    own.push([...point(from), ...point(to)]);
+                    if (!nearest || away < nearest.away)
+                        nearest = { away, at: point(clamp(middle, from + 0.05 * (to - from), to - 0.05 * (to - from))), across: [-(y1 - y0) / length, (x1 - x0) / length] };
+                });
+            }
+            if (nearest)
+                stretches.push({ pieces: own, length: last - first, at: nearest.at, across: nearest.across, strength });
+        }
+    });
+    foldStretches = { curves, stretches, colors: new Map() };
+    return stretches;
+}
+
+// The folds for some colors: straight pieces, each with how much fold it has of each component.
+function foldsFor(colors) {
+    const stretches = stretchesOf(heldJumps(), heldPlaces()), known = foldStretches.colors, key = JSON.stringify(colors);
+    if (!known.has(key)) {
+        if (known.size > 40)
+            known.clear();
+        known.set(key, solveFolds(stretches, unfoldedColors(colors)));
+    }
+    return known.get(key);
+}
+
+function solveFolds(stretches, colors) {
+    const [sx, sy] = boxScale(), points = [], values = [];
+    heldPlaces().forEach(({ p }, i) => {
+        const point = [p[0] * sx, p[1] * sy];
+        if (points.some(other => Math.hypot(other[0] - point[0], other[1] - point[1]) < FOLD_SHORTEST))
+            return;
+        points.push(point);
+        values.push(colors[i].slice());
+    });
+    if (!stretches.length || !points.length)
+        return [];
+    // Around their middle, for the places on one line.
+    const middle = [0, 1].map(axis => points.reduce((sum, point) => sum + point[axis], 0) / points.length);
+    const terms = linearTerms(points.map(point => point.map((v, axis) => v - middle[axis])));
+    const n = points.length, m = stretches.length, size = n + m + terms.length, matrix = new Float64Array(size * size);
+    const put = (row, column, value) => matrix[row * size + column] = matrix[column * size + row] = value;
+    for (let i = 0; i < n; ++i) {
+        const [x, y] = points[i];
+        for (let j = 0; j < i; ++j)
+            put(i, j, splineBasis((x - points[j][0]) ** 2 + (y - points[j][1]) ** 2, 0));
+        stretches.forEach(({ pieces, strength }, j) => put(i, n + j, strength * pieces.reduce((sum, piece) => sum + foldAt(piece, points[i]), 0)));
+        terms.forEach((term, k) => put(i, n + m + k, term[0] + term[1] * (x - middle[0]) + term[2] * (y - middle[1])));
+    }
+    const moment = (i, j) => stretches[i].length * stretches[j].pieces.reduce((sum, piece) => sum + foldMoment(piece, stretches[i].at, stretches[i].across), 0);
+    for (let i = 0; i < m; ++i) {
+        for (let j = 0; j <= i; ++j)
+            put(n + i, n + j, (moment(i, j) + moment(j, i)) / 2);
+    }
+    while (values.length < size)
+        values.push([0, 0, 0, 0]);
+    const solution = solveLinear(matrix, values, size);
+    return solution ? stretches.flatMap(({ pieces, strength }, j) => pieces.map(piece => ({ piece, color: solution[n + j].map(v => strength * v) }))) : [];
+}
+
+function foldsAt(folds, p) {
+    const total = [0, 0, 0, 0];
+    for (const { piece, color } of folds) {
+        const fold = foldAt(piece, p);
+        for (let k = 0; k < 4; ++k)
+            total[k] += fold * color[k];
+    }
+    return total;
+}
+
+// MARK: - Jumps for the shaders
 
 // The jumps as their shader takes them, four numbers at a time: where the places and the centers start and how many
-// places there are; the series' box; four for each curve; the curves' pieces; for the averages, each place with its
+// places there are; the series' box; four for each curve; the curves' pieces; each crossing, one and then two for each way
+// out of it; the folds, one with how many and then two for each; for the averages, each place with its
 // curve's own turn there and which curve it is, and what each of the average's centers is besides its color.
 function packedJumps(colors, centers = []) {
     const curves = heldJumps(), sizes = jumpSizes(colors), { size, origin } = seriesBox(), places = heldPlaces(), [sx, sy] = boxScale();
@@ -5930,8 +6137,12 @@ function packedJumps(colors, centers = []) {
         next += curve.flat.length;
         return [first, next, curve.blur, curve.strength, ...sizes[c], ...colors[curve.left], ...colors[curve.right]];
     });
+    const crossings = crossingColors(colors).flatMap(({ at, blur, ways }) => [...at, blur, ways.length, ...ways.flatMap(({ angle, gap, color }) => [angle, gap, 0, 0, ...color])]);
+    // The averages have no sheet to fold. The folds start as a crossing with no ways would.
+    const folds = centers.length ? [] : foldsFor(colors), folded = folds.length ? [folds.length, 0, 0, 0, ...folds.flatMap(({ piece, color }) => [...piece, ...color])] : [];
+    next += (crossings.length + folded.length) / 4;
     return [
-        curves.length, next, places.length, next + places.length, ...size, ...origin, ...heads.flat(), ...curves.flatMap(({ flat }) => flat.flat()),
+        curves.length, next, places.length, next + places.length, ...size, ...origin, ...heads.flat(), ...curves.flatMap(({ flat }) => flat.flat()), ...crossings, ...folded,
         ...places.flatMap(({ p, group, turns }) => [p[0] * sx, p[1] * sy, turns[group], group]),
         ...centers.flatMap(({ group, strength, reach }) => [group, strength, ...reach]),
     ];
@@ -5975,6 +6186,46 @@ fn jumpsAt(p: vec2f) -> vec4f {
     var color = vec4f(0.0);
     for (var curve = 0u; curve < u32(jumps.curves); curve++) {
         color += jumpItem(3u + 4u * curve) * curveTurn(curve, p);
+    }
+    if (jumps.curves < 1.0) {
+        return color;
+    }
+    // As crossingsAt().
+    var next = u32(jumpItem(4u * u32(jumps.curves) - 2u).y);
+    while (next < u32(jumps.firstPlace)) {
+        let crossing = jumpItem(next);
+        let ways = u32(crossing.w);
+        if (ways == 0u) {
+            // As foldsAt().
+            for (var fold = 0u; fold < u32(crossing.x); fold++) {
+                let piece = jumpItem(next + 1u + 2u * fold);
+                let start = piece.xy - p;
+                let end = piece.zw - p;
+                let whole = distance(piece.xy, piece.zw);
+                let a = -dot(start, piece.zw - piece.xy) / whole;
+                let across = start.x * end.y - start.y * end.x;
+                let size = a * log(dot(start, start) + 1e-30) - (a - whole) * log(dot(end, end) + 1e-30) - whole + 4.0 * across / whole * atan2(across, dot(start, end));
+                color += size * jumpItem(next + 2u + 2u * fold);
+            }
+            next += 1u + 2u * u32(crossing.x);
+            continue;
+        }
+        let off = p - crossing.xy;
+        let square = dot(off, off);
+        let angle = atan2(off.y, select(off.x, 1e-9, square == 0.0));
+        var i = ways - 1u;
+        var turned = angle + 6.28318530718;
+        for (var way = 0u; way < ways; way++) {
+            if (jumpItem(next + 1u + 2u * way).x <= angle) {
+                i = way;
+                turned = angle;
+            }
+        }
+        let start = jumpItem(next + 1u + 2u * i);
+        let between = smoothstep(0.0, 1.0, (turned - start.x) / start.y);
+        let fade = square / ((square + crossing.z * crossing.z + 1e-12) * (1.0 + square / ${CROSSING_REACH ** 2}));
+        color += fade * mix(jumpItem(next + 2u + 2u * i), jumpItem(next + 2u + 2u * ((i + 1u) % ways)), between);
+        next += 1u + 2u * ways;
     }
     return color;
 }
@@ -6345,6 +6596,32 @@ function solveLinear(matrix, values, size) {
     return values;
 }
 
+// The linear part a sheet through some points around 0 can have: the coefficients of 1, x and y of each of its terms.
+function linearTerms(points) {
+    if (points.length < 2)
+        return [[1, 0, 0]];
+    let xx = 0, xy = 0, yy = 0;
+    for (const [x, y] of points) {
+        xx += x * x;
+        xy += x * y;
+        yy += y * y;
+    }
+    const halfTrace = (xx + yy) / 2;
+    const discriminant = Math.sqrt(((xx - yy) / 2) ** 2 + xy * xy);
+    const largerEigenvalue = halfTrace + discriminant;
+    const smallerEigenvalue = halfTrace - discriminant;
+    if (smallerEigenvalue > 1e-9 * largerEigenvalue)
+        return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    let directionX = xy;
+    let directionY = largerEigenvalue - xx;
+    if (Math.abs(directionX) + Math.abs(directionY) < 1e-12) {
+        directionX = xx >= yy ? 1 : 0;
+        directionY = xx >= yy ? 0 : 1;
+    }
+    const length = Math.hypot(directionX, directionY);
+    return [[1, 0, 0], [0, directionX / length, directionY / length]];
+}
+
 // The thin plate spline through the stops, as WebKit's FreeformGradient fits it:
 // for each component, a + b x + c y plus a weight for each stop times U of the distance to it, the weights such that
 // the spline has each stop's color at the stop and bends as little as it can.
@@ -6403,31 +6680,7 @@ function fitSpline(colors, within = false, defined = false, rounds = undefined) 
     // The linear part: a for one stop, a + b t along the line for stops all on a line, so the spline is the same
     // either side of it, and a + b x + c y otherwise. In tension it's a alone: a skin has no slope to carry far from
     // what holds it, so the weights only have to add up to 0.
-    const terms = [[1, 0, 0]];
-    if (points.length > 1 && !tension) {
-        let xx = 0, xy = 0, yy = 0;
-        for (const { position: [x, y] } of points) {
-            xx += x * x;
-            xy += x * y;
-            yy += y * y;
-        }
-        const halfTrace = (xx + yy) / 2;
-        const discriminant = Math.sqrt(((xx - yy) / 2) ** 2 + xy * xy);
-        const largerEigenvalue = halfTrace + discriminant;
-        const smallerEigenvalue = halfTrace - discriminant;
-        if (smallerEigenvalue > 1e-9 * largerEigenvalue) {
-            terms.push([0, 1, 0], [0, 0, 1]);
-        } else {
-            let directionX = xy;
-            let directionY = largerEigenvalue - xx;
-            if (Math.abs(directionX) + Math.abs(directionY) < 1e-12) {
-                directionX = xx >= yy ? 1 : 0;
-                directionY = xx >= yy ? 0 : 1;
-            }
-            const length = Math.hypot(directionX, directionY);
-            terms.push([0, directionX / length, directionY / length]);
-        }
-    }
+    const terms = tension ? [[1, 0, 0]] : linearTerms(points.map(({ position }) => position));
 
     //     [ K   Q ] [ w ]   [ v ]
     //     [ Q^T 0 ] [ a ] = [ 0 ]
@@ -6456,7 +6709,8 @@ function fitSpline(colors, within = false, defined = false, rounds = undefined) 
     // range it was past, or for `within` of "hull" at the face of the colors' hull it was past. They come after the stops' own, for no stop, and are marked as a ring's points are.
     let held = null;
     if (within && own.length > 1) {
-        const jumps = heldJumps() ? { colors: stopColors(), at: ([x, y]) => jumpsAt([x * scale + origin[0], y * scale + origin[1]]) } : null;
+        const colors = heldJumps() && stopColors(), added = colors && jumpsFor(colors);
+        const jumps = colors ? { colors, at: ([x, y]) => added([x * scale + origin[0], y * scale + origin[1]]) } : null;
         held = (within === "hull" ? heldInHull : heldPoints)(points, terms, term, tension, [-origin[0] / scale, -origin[1] / scale, (sx - origin[0]) / scale, (sy - origin[1]) / scale], 1 / (WITHIN_SPLINE_GRID * scale), rounds, jumps);
         if (held) {
             for (const position of held.positions)

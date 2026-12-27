@@ -24,6 +24,8 @@ test("the pen, double-clicks and bad links", async t => {
     const count = state.curves.length;
     await mouse.click(0.8, 0.8);
     $("curveList").children[0].click();
+    for (let tries = 0; tries < 100 && $("deleteCurve").disabled; ++tries)
+        await sleep(20);
     $("deleteCurve").click();
     await sleep(50);
     t.equal(count - state.curves.length, 1, "removing a curve while the pen is drawing");

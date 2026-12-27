@@ -454,8 +454,10 @@ const LINE_SPACINGS = [2, 3, 4, 6, 8, 12], LINE_SPACING = 4, LINE_MOST = 160;
 // its right one, and the places along them.
 //
 // No place is at a joint between two straight pieces, where the curve turns by more than nothing. Near an open end there
-// are more, since a sheet is held hardest there. Where curves cross, both would hold the sheet to their own colors, so the
-// later curve's places are kept.
+// are more, since a sheet is held hardest there, and there's one just to either side of a sharp corner, where a sheet's
+// fold is another way on each side. Where curves cross, both would hold the sheet to their own colors, so the
+// later curve's places are kept, and none is right on another curve, where it could be on either side of it.
+const ON_CURVE = 0.004, SHARP_CORNER = Math.cos(Math.PI / 4);
 let held = null;
 function heldCurves() {
     const shapes = state.curves.map(({ left, right, inside, outside, ...shape }) => shape);
@@ -466,6 +468,7 @@ function heldCurves() {
 }
 const heldPlaces = () => heldCurves().places;
 const heldJumps = () => heldCurves().jumps;
+const heldCrossings = () => heldCurves().crossings;
 const isChosen = index => heldCurves().drawn[index >> 1] === selection?.curve;
 function colorStops() {
     return heldCurves().drawn.flatMap((index, i) => {
@@ -478,7 +481,7 @@ function placesOn(drawn) {
     const [sx, sy] = boxScale(), shorter = Math.min(state.width, state.height);
     const jumps = drawn.map(({ curve, flat }, i) => ({
         flat: flat.map(([x0, y0, x1, y1]) => [x0 * sx, y0 * sy, x1 * sx, y1 * sy]).filter(([x0, y0, x1, y1]) => Math.hypot(x1 - x0, y1 - y0) > 1e-7),
-        blur: (curve.blur ?? 0) / shorter / 2, strength: (curve.strength ?? 100) / 100, left: 2 * i, right: 2 * i + 1,
+        blur: (curve.blur ?? 0) / shorter / 2, strength: (curve.strength ?? 100) / 100, left: 2 * i, right: 2 * i + 1, closed: !!curve.closed,
     }));
     const along = jumps.map(({ flat }) => {
         const ends = [0];
@@ -490,7 +493,8 @@ function placesOn(drawn) {
     const counts = () => along.map((ends, i) => Math.max(drawn[i].curve.closed ? 4 : 2, Math.ceil(ends.at(-1) / spacing - 1e-9)));
     while (spacing < 10 && counts().reduce((sum, count) => sum + count, 0) > LINE_MOST)
         spacing *= 1.1;
-    const count = counts(), found = [];
+    const count = counts();
+    let found = [];
     for (let i = jumps.length - 1; i >= 0; --i) {
         const ends = along[i], { flat } = jumps[i], whole = ends.at(-1), gap = whole / count[i], closed = drawn[i].curve.closed;
         if (!flat.length)
@@ -498,47 +502,80 @@ function placesOn(drawn) {
         const at = Array.from({ length: count[i] }, (_, k) => (k + 0.5) * gap);
         if (!closed)
             at.splice(0, count[i], 0.02 * gap, 0.2 * gap, ...at, whole - 0.2 * gap, whole - 0.02 * gap);
+        const wayOf = ([x0, y0, x1, y1]) => [(x1 - x0) / Math.hypot(x1 - x0, y1 - y0), (y1 - y0) / Math.hypot(x1 - x0, y1 - y0)];
+        for (let k = closed ? 0 : 1; k < flat.length; ++k) {
+            const [ax, ay] = wayOf(flat.at(k - 1)), [bx, by] = wayOf(flat[k]);
+            if (ax * bx + ay * by < SHARP_CORNER)
+                at.push(...[(ends[k] - 0.2 * gap + whole) % whole, ends[k] + 0.2 * gap].filter(beside => beside < whole && at.every(other => Math.abs(other - beside) > 0.05 * gap)));
+        }
+        at.sort((a, b) => a - b);
         const pointAt = distance => {
             const wrapped = closed ? (distance + whole) % whole : clamp(distance, 0, whole);
             const piece = clamp(ends.findIndex(end => end > wrapped) - 1, 0, flat.length - 1) || (wrapped >= whole ? flat.length - 1 : 0);
             const [x0, y0, x1, y1] = flat[piece], t = clamp((wrapped - ends[piece]) / (ends[piece + 1] - ends[piece]), 0.02, 0.98);
-            return { piece, at: [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t] };
+            return { piece, along: ends[piece] + (ends[piece + 1] - ends[piece]) * t, at: [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t] };
         };
         at.forEach((distance, k) => {
-            const { piece, at: point } = pointAt(distance);
+            const { piece, along: place, at: point } = pointAt(distance);
             if (found.some(other => other.group !== i && Math.hypot(other.at[0] - point[0], other.at[1] - point[1]) < 0.4 * spacing))
                 return;
             // Its stretch: halfway to the places on either side of it.
-            const before = k ? (distance - at[k - 1]) / 2 : closed ? gap / 2 : distance, after = k < at.length - 1 ? (at[k + 1] - distance) / 2 : closed ? gap / 2 : whole - distance;
+            const before = k ? (distance - at[k - 1]) / 2 : closed ? (distance - at.at(-1) + whole) / 2 : distance;
+            const after = k < at.length - 1 ? (at[k + 1] - distance) / 2 : closed ? (at[0] - distance + whole) / 2 : whole - distance;
             const from = pointAt(distance - before).at, to = pointAt(distance + after).at;
             found.push({
-                p: [point[0] / sx, point[1] / sy], at: point, piece, spread: 0, group: i, strength: jumps[i].strength, count: (before + after) / spacing,
+                p: [point[0] / sx, point[1] / sy], at: point, piece, along: place, spread: 0, group: i, strength: jumps[i].strength, count: (before + after) / spacing,
                 from, to, reach: [(to[0] - from[0]) / 2, (to[1] - from[1]) / 2],
             });
         });
     }
-    const crossings = crossingsOf(jumps);
-    for (const place of found) {
-        place.crossing = Math.min(Infinity, ...crossings.filter(({ curves }) => curves.includes(place.group)).map(({ at }) => Math.hypot(at[0] - place.at[0], at[1] - place.at[1])));
-        place.turns = jumps.map((curve, i) => curveTurn(curve, place.at, i === place.group ? place.piece : -1));
-    }
+    const crossings = crossingsOf(jumps), turnsAt = (at, group, piece) => jumps.map((curve, i) => curveTurn(curve, at, i === group ? piece : -1));
+    for (const place of found)
+        place.crossing = Math.min(Infinity, ...crossings.filter(({ curves }) => curves.has(place.group)).map(({ at }) => Math.hypot(at[0] - place.at[0], at[1] - place.at[1])));
+    found = found.filter(place => place.crossing >= ON_CURVE);
+    for (const place of found)
+        place.turns = turnsAt(place.at, place.group, place.piece);
     // Each curve's middle, of the places that are left, for where its stops are.
     const middles = jumps.map((_, i) => {
         const own = found.filter(place => place.group === i);
         return own.length ? own[own.length >> 1].p : pieces(drawn[i].curve)[0].slice(0, 2);
     });
-    const places = found.map(({ at, piece, ...place }) => {
-        const { left, right, strength } = jumps[place.group], mix = [[left, strength / 2], [right, strength / 2]];
+    const mixAt = (at, group) => {
+        const { left, right, strength } = jumps[group], mix = [[left, strength / 2], [right, strength / 2]];
         if (strength >= 1)
-            return { ...place, mix };
-        const others = othersAt(at, place.group, found, jumps);
+            return { mix };
+        const others = othersAt(at, group, found, jumps);
         const without = (others.length ? others : [[left, 0.5], [right, 0.5]]).map(([stop, share]) => [stop, share * (1 - strength)]);
-        return { ...place, mix: [...mix, ...without], without };
-    });
-    return { places, jumps, middles, drawn: drawn.map(({ index }) => index) };
+        return { mix: [...mix, ...without], without };
+    };
+    const places = found.map(({ at, piece, ...place }) => ({ ...place, ...mixAt(at, place.group) }));
+    // Two ways out are two curves that only meet at their ends, which has no colors to go around.
+    const around = crossings.map(crossing => ({
+        at: crossing.at, blur: Math.max(...[...crossing.curves].map(i => jumps[i].blur)),
+        ways: waysOut(jumps, crossing).map(({ at, group, piece, angle }) => ({ angle, turns: turnsAt(at, group, piece), ...mixAt(at, group) })),
+    })).filter(({ ways }) => ways.length > 2);
+    return { places, jumps, middles, crossings: around, drawn: drawn.map(({ index }) => index) };
 }
 
-// Where two of the curves cross.
+// The ways out of a crossing: each piece that leaves a small circle around it, where it does, and that way's angle.
+function waysOut(jumps, { at, curves }) {
+    const ways = [];
+    for (const group of curves) {
+        jumps[group].flat.forEach(([x0, y0, x1, y1], piece) => {
+            const dx = x1 - x0, dy = y1 - y0, fx = x0 - at[0], fy = y0 - at[1];
+            const a = dx * dx + dy * dy, b = fx * dx + fy * dy, inside = b * b - a * (fx * fx + fy * fy - 4 * ON_CURVE * ON_CURVE);
+            if (inside <= 0)
+                return;
+            for (const t of [(-b - Math.sqrt(inside)) / a, (-b + Math.sqrt(inside)) / a]) {
+                if (t >= 0 && t < 1)
+                    ways.push({ group, piece, at: [x0 + dx * t, y0 + dy * t], angle: Math.atan2(fy + dy * t, fx + dx * t) });
+            }
+        });
+    }
+    return ways.sort((a, b) => a.angle - b.angle);
+}
+
+// Where two or more of the curves cross, or one ends on another, give or take ON_CURVE.
 function crossingsOf(jumps) {
     const found = [];
     for (let i = 0; i < jumps.length; ++i) {
@@ -546,11 +583,18 @@ function crossingsOf(jumps) {
             for (const [ax, ay, bx, by] of jumps[i].flat) {
                 for (const [cx, cy, dx, dy] of jumps[j].flat) {
                     const ux = bx - ax, uy = by - ay, vx = dx - cx, vy = dy - cy, across = ux * vy - uy * vx;
-                    if (Math.abs(across) < 1e-12)
+                    const u = Math.hypot(ux, uy), v = Math.hypot(vx, vy), nearU = ON_CURVE / u, nearV = ON_CURVE / v;
+                    if (Math.abs(across) < 1e-6 * u * v)
                         continue;
                     const s = ((cx - ax) * vy - (cy - ay) * vx) / across, t = ((cx - ax) * uy - (cy - ay) * ux) / across;
-                    if (s >= 0 && s <= 1 && t >= 0 && t <= 1)
-                        found.push({ curves: [i, j], at: [ax + s * ux, ay + s * uy] });
+                    if (s < -nearU || s > 1 + nearU || t < -nearV || t > 1 + nearV)
+                        continue;
+                    // The pieces on either side of it find it too.
+                    const at = [ax + s * ux, ay + s * uy], known = found.find(other => Math.hypot(other.at[0] - at[0], other.at[1] - at[1]) < 2 * ON_CURVE);
+                    if (known)
+                        known.curves.add(i).add(j);
+                    else
+                        found.push({ curves: new Set([i, j]), at });
                 }
             }
         }
@@ -667,16 +711,16 @@ const MODEL_ABOUT = {
         spec: "As for the biharmonic model. A membrane can't be held by a curve of no width, so a spec would have to give curves one.",
     },
     spline: {
-        note: "A stiff sheet over an endless plane, held at places along each curve, with each curve's jump added to it. The jump is the angle the curve takes up as seen from each point, times the difference between its two colors: it's exactly the jump along the curve, smooth everywhere else, and fades from one side to the other around an open end. The sheet has only what's left to do, which is smooth. Strength mixes a curve's colors with an average of the other curves' where it is, and blur rounds the jump off. Flat and Smooth make no difference: the slope is always free.",
+        note: "A stiff sheet over an endless plane, held at places along each curve, with each curve's jump added to it. The jump is the angle the curve takes up as seen from each point, times the difference between its two colors: it's exactly the jump along the curve, smooth everywhere else, and fades from one side to the other around an open end. Where curves cross, a term goes around the crossing from each color to the next. And the sheet is torn along each curve, so its slope can be different on either side: a fold along the curve, as much of one as lets the sheet bend least. The sheet has only what's left to do, which is smooth. Strength mixes a curve's colors with an average of the other curves' where it is, and blur rounds the jump off. Flat and Smooth make no difference: the slope is always free.",
         pros: ["A formula, so engines could match", "The jump is exact at any size, with no grid", "No bands and no edges to choose"],
-        cons: ["Overshoots, far where curves cross", "Runs away past the curves", "Every curve affects the whole box: a closed one doesn't shut out what's outside it", "Cost grows with how long and how curved the curves are"],
+        cons: ["Can overshoot, most near where curves cross", "Runs away past open curves", "Folds are drawn piece by piece, which about doubles the cost of drawing", "Cost grows with how long and how curved the curves are"],
         source: "Duchon's thin plate splines (1977). The angle a curve takes up is potential theory's double layer. Sun et al., <a href=\"https://doi.org/10.1145/2185520.2185570\" target=\"_blank\" rel=\"noopener\">“Diffusion Curve Textures for Resolution Independent Texture Mapping”</a> (2012), draw the harmonic model from integrals along the curves too.",
         spec: "A spec would define the formula, how far apart the places along a curve are, or the limit as they close up, and what's done where curves cross.",
     },
     series: {
-        note: "The same stiff sheet and jumps as the thin plate spline, but the sheet is in a box whose edges are mirrors, so it's a small table of cosines. The jumps aren't mirrored, so the two together don't meet the box's edges quite flat.",
+        note: "The same stiff sheet, jumps and folds as the thin plate spline, but the sheet is in a box whose edges are mirrors, so it's a small table of cosines. The jumps and folds aren't mirrored, so it doesn't meet the box's edges quite flat, and can overshoot there.",
         pros: ["A formula, with a small table", "Stays bounded near the box's edges", "The jump is exact at any size"],
-        cons: ["Overshoots, far where curves cross", "Depends on the box", "What's held of a curve stops at the box's edge"],
+        cons: ["Can overshoot, most near where curves cross and toward the box's edges", "Depends on the box", "What's held of a curve stops at the box's edge"],
         source: "Navier's double series for a plate (1820), with cosines for edges that stay flat, and the jumps as in the thin plate spline.",
         spec: "As for the thin plate spline, and that the box's edges are mirrors.",
     },
@@ -695,9 +739,9 @@ const MODEL_ABOUT = {
         spec: "A spec would give the formula, its two numbers, how a curve is divided between its sides, and whether the directions are a count or an integral.",
     },
     definition: {
-        note: "Of the sheets that, with the curves' jumps added, have the curves' colors along them and are a mix of the curves' colors everywhere else, the one that bends and stretches least. It's the thin plate spline with a tension of 1 in the box's shorter side, and points added that push it back in where it would leave. Numbers says how many, and whether it finished.",
+        note: "Of the sheets that, with the curves' jumps added, have the curves' colors along them and are a mix of the curves' colors everywhere else, the one that bends and stretches least. It's the thin plate spline with a tension of 1 in the box's shorter side, and points added that push it back in where it would leave. The folds that let its slope change across a curve are the thin plate spline's, found before any of that. Numbers says how many, and whether it finished.",
         pros: ["Never overshoots, to a tolerance", "Smooth but for the jumps", "The jump is exact at any size"],
-        cons: ["The most to solve, and slow where curves cross", "Where curves cross it may not finish, and can go a little past", "Every curve affects the whole box"],
+        cons: ["The most to solve, and slow with many colors or curves", "With those it may not finish, and can go a little past", "The folds aren't quite the best ones for a sheet with a tension or bounds"],
         source: "Duchon's thin plate splines (1977) and Franke's splines in tension (1985), with the bounds added as in shape-constrained smoothing.",
         spec: "A spec would give the sentence, the tension, and how close to it an engine has to come.",
     },

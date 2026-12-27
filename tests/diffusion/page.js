@@ -86,6 +86,12 @@ test("a smaller grid while editing, and the chosen one after", async t => {
     set("resolution", "512");
     set("editing", "half");
     await sleep(400);
+    // Nothing is solved while the last solve is still going, as it may be on a busy computer.
+    const idle = async () => {
+        for (let tries = 0; tries < 200 && solving; ++tries)
+            await sleep(20);
+    };
+    await idle();
     const full = views[0].renderer.levels[0].width;
     drag = { kind: "curve", curve: 0 };
     state.curves[0].inside = "#d33b2e";
@@ -93,6 +99,7 @@ test("a smaller grid while editing, and the chosen one after", async t => {
     await device.queue.onSubmittedWorkDone();
     t.equal(views[0].renderer.levels[0].width, full / 2, "the grid while dragging");
     drag = null;
+    await idle();
     render();
     await device.queue.onSubmittedWorkDone();
     t.equal(views[0].renderer.levels[0].width, full, "the grid after");

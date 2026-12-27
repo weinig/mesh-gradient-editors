@@ -50,8 +50,9 @@ class Curve:
         self.blur = data["blur"] / shorter / 2
         self.strength = data["strength"] / 100
 
-    # Places along it, each the middle of a stretch, closer together toward open ends, and the piece each is on.
-    def places(self, spacing):
+    # Places along it, each the middle of a stretch, closer together toward open ends, and the piece each is on. With
+    # `corners`, there's one just to either side of a sharp corner too.
+    def places(self, spacing, corners=False):
         lengths = np.hypot(self.flat[:, 2] - self.flat[:, 0], self.flat[:, 3] - self.flat[:, 1])
         ends = np.concatenate([[0], np.cumsum(lengths)])
         whole = ends[-1]
@@ -60,6 +61,12 @@ class Curve:
         at = [(i + 0.5) * gap for i in range(count)]
         if not self.closed:
             at = sorted(at + [gap * 0.02, gap * 0.2, whole - gap * 0.2, whole - gap * 0.02])
+        if corners:
+            ways = (self.flat[:, 2:] - self.flat[:, :2]) / lengths[:, None]
+            for k in range(0 if self.closed else 1, len(ways)):
+                if ways[k] @ ways[k - 1] < np.cos(np.pi / 4):
+                    at += [(ends[k] - 0.2 * gap) % whole, ends[k] + 0.2 * gap]
+            at.sort()
         points, on = [], []
         for d in at:
             i = min(len(lengths) - 1, int(np.searchsorted(ends, d, side="right")) - 1)
@@ -78,13 +85,13 @@ def squared(a, b):
     return (a[:, None, 0] - b[None, :, 0]) ** 2 + (a[:, None, 1] - b[None, :, 1]) ** 2
 
 
-def setup(preset, spacing=SPACING):
+def setup(preset, spacing=SPACING, corners=False):
     shorter = min(preset["width"], preset["height"])
     scale = (preset["width"] / shorter, preset["height"] / shorter)
     curves = [Curve(c, scale, shorter) for c in preset["curves"]]
     places, on, whose = [], [], []
     for i, curve in reversed(list(enumerate(curves))):
-        points, pieces = curve.places(spacing)
+        points, pieces = curve.places(spacing, corners)
         # Where curves cross, the later one's places are kept.
         for p, piece in zip(points, pieces):
             if not any(w != i and np.hypot(*(p - q)) < 0.4 * spacing for q, w in zip(places, whose)):
