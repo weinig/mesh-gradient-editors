@@ -73,6 +73,11 @@ code { font: 13px ui-monospace, Menlo, monospace; }
         <p>WebGPU only. Place color stops anywhere, drag them around, and copy the CSS. Compares three ways to blend colors between the stops, side by side: the thin plate spline WebKit draws, a formula through the stops over the whole plane, and the biharmonic and harmonic equations solved on a grid inside the box. For each, it shows overshoot and where it leaves the gamut, each stop's influence, the spline's parts, the difference between the models, the solver's grid pyramid, a cross-section, 3D surface and numbers, and what a spec would need to define.</p>
     </a>
 
+    <a class="card" href="freeform-comparison.html">
+        <h2>Freeform gradient models, side by side</h2>
+        <p>WebGPU only. The freeform-gradient() editor's nine models drawing the same stops, on scenes that pull them apart and at weights from −4 to +4, with how far each goes past the stops' colors and how long it takes to solve and draw. Hide models to see the rest larger.</p>
+    </a>
+
     <a class="card" href="diffusion-gradient-editor.html">
         <h2>Diffusion Gradient Editor</h2>
         <p>WebGPU only. Draw curves with the pen, as lines, ellipses, arcs, or freehand, each with a color on either side, and the colors spread between them by solving the biharmonic or the harmonic equation on a grid, or by the freeform-gradient() editor's other models, side by side. Each curve has a strength and a blur. Visualizations show what the curves hold, where the biharmonic overshoots out of gamut, lines of equal lightness, the difference between the models, the solver's grid pyramid and relaxation, and a cross-section, 3D surface and numbers under each box.</p>

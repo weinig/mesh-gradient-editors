@@ -23,6 +23,7 @@ EDITORS = {
     "diffusion": "diffusion-gradient-editor.html",
     "points-and-lines": "points-and-lines-gradient-editor.html",
     "freeform": "freeform-gradient-editor.html",
+    "comparison": "freeform-comparison.html",
     "mesh": "mesh-gradient-editor.html",
     "hue": "hue-fixup-explorer.html",
 }

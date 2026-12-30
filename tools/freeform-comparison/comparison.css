@@ -1,0 +1,37 @@
+/* MARK: - The comparison */
+
+/* The editor's own page is here for its code, and never shown. */
+body > main[hidden] { display: none; }
+html, body { height: auto; overflow: visible; }
+body { display: block; margin: 0; }
+#comparison { --models: 9; padding: 24px; min-width: calc(var(--models) * 128px + 48px); }
+#comparison header { position: sticky; left: 24px; max-width: min(860px, calc(100vw - 48px)); }
+#comparison h1 { font-size: 24px; margin: 0 0 8px; }
+#comparison p { margin: 0 0 12px; }
+#comparison a { color: var(--accent); }
+#comparison dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0 0 12px; }
+#comparison dt { font-weight: 600; }
+#comparison dd { margin: 0; color: var(--muted); }
+#shownModels { display: flex; flex-wrap: wrap; gap: 4px 16px; border: 0; margin: 0 0 8px; padding: 0; }
+#shownModels legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+#comparison .options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-bottom: 12px; }
+#progress { color: var(--muted); }
+#progress.error { color: #d70015; }
+
+.sheetRow { display: grid; grid-template-columns: repeat(var(--models), minmax(0, 1fr)); gap: 10px; }
+.sheetRow.names { position: sticky; top: 0; z-index: 2; padding: 8px 0; background: var(--bg); font-weight: 600; font-size: 13px; }
+.sheetScene { margin: 28px 0 8px; position: sticky; left: 24px; max-width: min(860px, calc(100vw - 48px)); }
+.sheetScene h2 { font-size: 16px; margin: 0; color: var(--fg); text-transform: none; letter-spacing: normal; }
+.sheetScene p.note { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.sheetRow + .sheetRow { margin-top: 14px; }
+.sheetCell .picture { position: relative; display: block; }
+.sheetCell canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sheetCell .pastMarks, .sheetCell svg { display: none; pointer-events: none; }
+.marksPast .pastMarks { display: block; }
+.sheetCell svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+.marksStops .sheetCell svg { display: block; }
+.sheetCell circle { stroke: #fff; stroke-width: 1.5; paint-order: stroke; filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.8)); }
+.figures { display: grid; grid-template-columns: max-content 1fr; gap: 0 8px; margin-top: 4px; font-size: 12px; line-height: 1.4; color: var(--muted); font-variant-numeric: tabular-nums; }
+.figures b { font-weight: 400; color: var(--fg); }
+.figures b.over { font-weight: 600; color: #c2410c; }
+@media (prefers-color-scheme: dark) { .figures b.over { color: #ff9f5a; } #progress.error { color: #ff6961; } }

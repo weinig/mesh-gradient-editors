@@ -1,0 +1,21 @@
+<div id="comparison">
+    <header>
+        <h1>Freeform gradient models, side by side</h1>
+        <p>The same stops drawn by each of the <a href="freeform-gradient-editor.html">freeform-gradient() editor</a>'s models, with the settings the editor starts with, in oklab. Click a picture to open it in the editor.</p>
+        <dl>
+            <dt>Past</dt><dd>how far the colors go past the stops' own, at worst, in any of oklab's components or alpha. Black to white is 1, and less than 0.01 is given as 0.</dd>
+            <dt>Solve</dt><dd>how long it takes to work the gradient out from the start, on the CPU or the GPU, before it can be drawn. While a stop is dragged the bounded biharmonic goes on from what it had, which is much quicker.</dd>
+            <dt>Draw</dt><dd>how long the GPU then takes to draw it at twice the size given for the scene, as on a high-density display.</dd>
+            <dt>Covers</dt><dd>how much of the box is nearer the middle stop's color than any other stop's.</dd>
+        </dl>
+        <p>The times are for this computer and browser.</p>
+        <fieldset id="shownModels"><legend>Models</legend></fieldset>
+        <div class="options">
+            <label><input type="checkbox" id="markStops" checked> Show the stops</label>
+            <label><input type="checkbox" id="markPast"> Show where colors go past the stops'</label>
+            <button id="timeAgain" disabled>Time again</button>
+            <span id="progress" role="status"></span>
+        </div>
+    </header>
+    <div id="sheetRows"></div>
+</div>
