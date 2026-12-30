@@ -1,4 +1,4 @@
-// Stops' weights in the sheets, whose colors they move, and in the harmonic grid, whose shares they multiply. Colors
+// Stops' weights in the sheets, which light stops hold by springs and heavy ones shift, and in the harmonic grid, whose shares they multiply. Colors
 // run 0 to 1.
 
 const weighted = (...weights) => state.stops.forEach((stop, i) => stop.weight = weights[i] ?? null);
@@ -27,7 +27,7 @@ test("weights shift no stop, take no point past another or out of the box, and c
     t.equal(weightShift("spline"), null, "stops with the same weight are as they are with none");
 });
 
-test("each sheet's box is its sheet read where the weights have it, and a stop keeps its color", async t => {
+test("each sheet's box is its sheet read where the heavy stops have it, with the light ones' own colors around them", async t => {
     state.models = ["spline", "definition", "series", "biharmonic"];
     set("space", "srgb");
     set("numbers", true);
@@ -44,11 +44,15 @@ test("each sheet's box is its sheet read where the weights have it, and a stop k
             }, 0));
         };
         for (const [model, colorOf, most] of [["spline", p => splineColor(currentSpline(), p), 2e-3], ["definition", p => splineColor(currentSpline("definition"), p), 2e-3], ["series", seriesColorAt, 3e-3], ["biharmonic", sampled, 5e-3]]) {
+            // The grid's solve without weights is only what heavy stops shift, so it has no light ones here.
+            weighted(2, model === "biharmonic" ? 0 : -2, 0, 1);
             const shift = weightShift(model);
-            t.ok(shift, `${model}: it's shifted`);
+            t.equal(shift.dots.length, model === "biharmonic" ? 0 : 1, `${model}: the light stops`);
             const readout = await grab(MODELS.indexOf(model));
-            t.below(boxMiss(readout, p => colorOf(shifted(shift, p))), most, `${model}, by ${drawing}: the worst miss`);
+            t.below(boxMiss(readout, p => weighedColor(shift, p, colorOf, heldColors())), most, `${model}, by ${drawing}: the worst miss`);
         }
+        weighted(2, -2, 0, 1);
+        await grab(MODELS.indexOf("spline"));
         if (drawing === "pixel") {
             for (const model of ["spline", "definition"]) {
                 const pixel = await drawnPixels(views[MODELS.indexOf(model)].renderer);
@@ -63,6 +67,47 @@ test("each sheet's box is its sheet read where the weights have it, and a stop k
     const held = await grab(MODELS.indexOf("definition"));
     t.below(pastStopsBy(held, stopColors()), 0.01, "the bounded spline stays within the stops' colors");
     t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});
+
+test("a light stop goes toward not being there, but for a dot of its color, and doesn't fan out", async t => {
+    set("space", "srgb");
+    const readers = { spline: p => splineColor(currentSpline(), p), definition: p => splineColor(currentSpline("definition"), p), series: seriesColorAt };
+    const apart = (a, b) => Math.max(...a.map((v, k) => Math.abs(v - b[k])));
+    for (const [name, light] of [["Four stops", 0], ["Six stops", 1], ["Black and white stops", 5]]) {
+        for (const [model, read] of Object.entries(readers)) {
+            const what = `${name}, ${model}`, colorAt = p => weighedColor(weightShift(model), p, read, heldColors());
+            const places = Array.from({ length: 96 }, (_, i) => [(i % 12 + 0.5) / 12, (Math.floor(i / 12) + 0.5) / 8]);
+            await preset(name);
+            const own = stopColors()[light], [x, y] = state.stops[light].p;
+            state.stops[light].weight = -10;
+            const lightest = places.map(colorAt);
+            t.below(apart(colorAt([x, y]), own), 1e-4, `${what}: how far the light stop is from its color at its point`);
+            // Colors a little way out all around the stop, past its dot: with a fan they're those of the stops each way.
+            const around = Array.from({ length: 16 }, (_, i) => colorAt([x + 0.02 * Math.cos(i * Math.PI / 8), y + 0.02 * Math.sin(i * Math.PI / 8)]));
+            t.below(Math.max(...around.map(color => apart(color, around[0]))), 0.15, `${what}: how much the colors close around it differ`);
+            state.stops.splice(light, 1);
+            const without = places.map(colorAt), misses = places.map((_, i) => apart(lightest[i], without[i]));
+            t.below(misses.reduce((sum, v) => sum + v, 0) / misses.length, model === "definition" ? 0.04 : 0.02, `${what}: how far from the gradient without the stop, on average`);
+        }
+    }
+});
+
+test("a weight that slides past 0 changes nothing at once, and the bounded spline stays within the stops' colors", async t => {
+    set("space", "srgb");
+    for (const [name, ...weights] of [["Four stops", 1], ["Three stops", 0, 1], ["Six stops", 0, 1, 0, 0, -1], ["Stops in one corner", 0, 0, 0, 1], ["Stops on a line", 0, 1]]) {
+        await preset(name);
+        let last = null, most = 0, past = 0;
+        for (const by of [-6, -4, -2, -0.05, 0, 0.05]) {
+            weighted(...weights.map(weight => weight * by));
+            const shift = weightShift("definition"), held = heldColors(), colors = Array.from({ length: 96 }, (_, i) => weighedColor(shift, [(i % 12 + 0.5) / 12, (Math.floor(i / 12) + 0.5) / 8], p => splineColor(currentSpline("definition"), p), held));
+            past = Math.max(past, ...colors.map(color => Math.max(...color.map((v, k) => Math.max(Math.min(...held.map(c => c[k])) - v, v - Math.max(...held.map(c => c[k])))))));
+            if (Math.abs(by) < 0.1 && last)
+                most = Math.max(most, by > -0.05 ? Math.max(...colors.map((color, i) => Math.max(...color.map((v, k) => Math.abs(v - last[i][k]))))) : 0);
+            last = colors;
+        }
+        t.below(most, 0.05, `${name}: the most a color changes for a twentieth of a weight`);
+        t.below(past, 0.012, `${name}: how far past the stops' colors`);
+    }
 });
 
 test("the harmonic grid's weights multiply its shares, with stops that aren't opaque too", async t => {

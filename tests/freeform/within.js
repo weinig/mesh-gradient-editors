@@ -4,7 +4,7 @@
 // them in.
 async function settleWithin() {
     for (let tries = 0; tries < 20000; ++tries) {
-        const bounded = withinSeries(currentSeries().series, stopColors(), true);
+        const bounded = withinSeries(currentSeries().series, stopColors(), modelColors("series"), true);
         if (bounded.settled)
             return bounded;
         if (tries % 10 === 0)

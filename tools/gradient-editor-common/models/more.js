@@ -470,11 +470,11 @@ function moreNumbers(view, readout) {
 // to a fit. The shares add up to 1.
 let fittedShares = null;
 function shareSplines() {
-    const key = JSON.stringify([heldPlaces().map(place => [place.p, place.spread, place.mix]), state.width, state.height, state.tension, state.tensionIn, state.seriesStops]);
+    const key = JSON.stringify([heldPlaces().map(place => [place.p, place.spread, place.mix]), state.width, state.height, state.tension, state.tensionIn, state.seriesStops, state.limit, weightShift("spline")?.holds]);
     if (fittedShares?.key !== key) {
         const splines = [];
         for (let first = 0; first < state.stops.length; first += 4)
-            splines.push(fitSpline(heldUnits(first)));
+            splines.push(fitSpline(heldUnits(first, "spline")));
         fittedShares = { key, splines };
     }
     return fittedShares.splines;
@@ -507,11 +507,11 @@ function mostPast(model) {
 // four stops to a fit.
 let fittedSeriesShares = null;
 function shareTables() {
-    const key = JSON.stringify([heldPlaces().map(place => [place.p, place.spread, place.mix]), state.width, state.height, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops]);
+    const key = JSON.stringify([heldPlaces().map(place => [place.p, place.spread, place.mix]), state.width, state.height, seriesBox(), state.cosines, state.tension, state.tensionIn, state.seriesStops, state.limit, weightShift("series")?.holds]);
     if (fittedSeriesShares?.key !== key) {
         const tables = [];
         for (let first = 0; first < state.stops.length; first += 4)
-            tables.push(seriesTable(fitSeries(heldUnits(first)), state.cosines));
+            tables.push(seriesTable(fitSeries(heldUnits(first, "series")), state.cosines));
         fittedSeriesShares = { key, tables };
     }
     return fittedSeriesShares.tables;
@@ -526,17 +526,17 @@ function sharesAt(model, p) {
         return null;
     if (model === "bounded")
         return boundedSharesAt(p);
-    const at = shifted(weightShift(model), p);
+    const shift = weightShift(model), weighed = (fits, colorOf) => fits.flatMap((fit, i) => weighedColor(shift, p, at => colorOf(fit, at), heldColors(unitColors(4 * i)))).slice(0, count);
     if (model === "series")
-        return shareTables().flatMap(table => tableColor(table, state.cosines, state.cosines, seriesFraction(at))).slice(0, count);
+        return weighed(shareTables(), (table, at) => tableColor(table, state.cosines, state.cosines, seriesFraction(at)));
     if (model === "spline")
-        return shareSplines().flatMap(spline => splineColor(spline, at)).slice(0, count);
+        return weighed(shareSplines(), splineColor);
     if (!isAverage(model))
         return null;
     // The average of colors that are 1 for one stop and 0 for the others is that stop's share.
     const shares = [];
     for (let first = 0; first < count; first += 4)
-        shares.push(...averageColor(averageCenters(heldUnits(first), model), p));
+        shares.push(...averageColor(averageCenters(heldUnits(first, model), model), p));
     return shares.slice(0, count);
 }
 

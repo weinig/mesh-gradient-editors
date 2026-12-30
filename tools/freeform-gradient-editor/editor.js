@@ -293,7 +293,7 @@ PRESETS.push(...[
     },
     {
         name: "Louder and quieter stops",
-        note: "Six stops alike but for their weights. In most models the pink stop's 2 makes it count as if it were four times as near, and the blue one's −2 as if it were four times as far. In the Bounded biharmonic and the Harmonic grid, which work out each stop's share, they make its share count four times as much, and a quarter as much.",
+        note: "Six stops alike but for their weights. The pink stop's 2 spreads its color out toward the others, and the blue one's −2 leaves it a spot of its color, on close to the gradient there would be without it.",
         state: {
             width: 600, height: 400,
             stops: [
@@ -572,12 +572,12 @@ function colorAt(p) {
         return "#7f7f7f";
     const spline = state.models.find(isSpline);
     if (spline) {
-        const { rgb, alpha } = appearance(keptColor(splineColor(currentSpline(spline), shifted(weightShift(spline), p)), spline), state.space);
+        const { rgb, alpha } = appearance(keptColor(weighedColor(weightShift(spline), p, at => splineColor(currentSpline(spline), at), heldColors()), spline), state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
     }
     if (state.models.includes("series")) {
-        const { rgb, alpha } = appearance(keptColor(seriesColorAt(shifted(weightShift("series"), p)), "series"), state.space);
+        const { rgb, alpha } = appearance(keptColor(weighedColor(weightShift("series"), p, seriesColorAt, heldColors()), "series"), state.space);
         if (alpha > 1 / 255)
             return hexWithAlpha({ space: "srgb", c: rgb.map(v => clamp(v, 0, 1)), alpha: clamp(alpha, 0, 1) });
     }

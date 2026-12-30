@@ -71,6 +71,8 @@ The share of the box the second of "Six stops" has:
 A heavy stop spreads until it meets the others, and they keep their places. In the shadowed average it runs over them
 and leaves dots. This is gentler for each 1, which may be too gentle: the scale is a choice.
 
+It was too gentle beside the editor's other models, so there a weight counts three times over: -4 is the -12 here, and 4 the 12.
+
 ## On a GPU
 
 `gpu.html` has two shaders for the same answer, in 32-bit floats. The first solves all the stops together each round, by
