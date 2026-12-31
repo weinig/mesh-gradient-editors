@@ -7,8 +7,14 @@
             <dt>Solve</dt><dd>how long it takes to work the gradient out from the start, on the CPU or the GPU, before it can be drawn. While a stop is dragged the bounded biharmonic goes on from what it had, which is much quicker.</dd>
             <dt>Draw</dt><dd>how long the GPU then takes to draw it at twice the size given for the scene, as on a high-density display.</dd>
             <dt>Covers</dt><dd>how much of the box is nearer the middle stop's color than any other stop's.</dd>
+            <dt>Fastest</dt><dd>as things move, the most any place's color changes in a sixtieth of the way. Black to white is 1.</dd>
+            <dt>Stirs</dt><dd>how much of the box changes enough to see in that same sixtieth.</dd>
+            <dt>Let go</dt><dd>the most any place's color jumps when the stop that left is taken away.</dd>
+            <dt>Changes</dt><dd>how much of the box differs enough to see once the stop is added.</dd>
+            <dt>Drift</dt><dd>how much the colors change on average from the first shape of the box to the last, place for place as if stretched. A gradient that only stretches has 0.</dd>
+            <dt>Frame</dt><dd>how long one of those sixtieths takes to solve and draw, going on from the one before.</dd>
         </dl>
-        <p>The times are for this computer and browser.</p>
+        <p>Go to <a href="#motion">what happens as things move</a> or <a href="#weights">one stop's weight</a>. The times are for this computer and browser.</p>
         <fieldset id="shownModels"><legend>Models</legend></fieldset>
         <div class="options">
             <label><input type="checkbox" id="markStops" checked> Show the stops</label>

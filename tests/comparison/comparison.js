@@ -74,3 +74,62 @@ test("hiding a model takes its column away and leaves the rest more room", async
     box.click();
     t.equal(width("spline"), before, "put back");
 });
+
+const motionCell = (name, model) => motionCells.find(cell => cell.motion.name === name && cell.model === model);
+
+test("each motion is measured in every model", async t => {
+    await finished();
+    t.equal(motionCells.length, MOTIONS.length * MODELS.length, "a cell for each motion and model");
+    for (const cell of motionCells) {
+        for (const key of cell.motion.figures)
+            t.ok(cell[key] !== null && cell[key] >= 0 && isFinite(cell[key]), `${cell.motion.name}, ${cell.model}: ${key} ${cell[key]}`);
+        t.ok(!cell.figures.textContent.includes("…"), `${cell.motion.name}, ${cell.model}: ${cell.figures.textContent}`);
+    }
+});
+
+test("a stop that crosses the box's edge jumps in the grids, and in no other model", async t => {
+    await finished();
+    for (const model of MODELS) {
+        const { fastest } = motionCell("A stop leaves the box", model);
+        if (usesGrid(model))
+            t.above(fastest, 0.2, `${model}: the fastest a color changes`);
+        else
+            t.below(fastest, 0.1, `${model}: the fastest a color changes`);
+    }
+});
+
+test("a gradient that's only stretched has no drift, and one that's moved has all of it", async t => {
+    const colors = Float32Array.from({ length: 80 }, (_, i) => i / 80), moved = colors.map((v, i) => i % 4 ? v : v + 0.5);
+    t.equal(JSON.stringify(colorChange(colors, colors)), JSON.stringify({ most: 0, changed: 0, mean: 0 }), "against itself");
+    const change = colorChange(colors, moved);
+    t.below(Math.abs(change.most - 0.5) + Math.abs(change.mean - 0.5) + Math.abs(change.changed - 1), 1e-5, "all moved by a half");
+});
+
+test("a motion's slider, checkbox and button move its stops and its box", async t => {
+    await finished();
+    const settle = async () => { await sleep(300); };
+    const linked = cell => decodeState(new URL(cell.picture.href).hash.slice(1));
+    const passing = motionCell("A stop passes close by another", "average"), added = motionCell("A stop is added", "average"), shape = motionCell("The box changes shape", "average");
+    const slide = ({ motion }, to) => {
+        motion.slider.value = to * Number(motion.slider.max);
+        motion.slider.dispatchEvent(new Event("input"));
+    };
+    slide(passing, 0.5);
+    slide(shape, 1);
+    added.motion.box.click();
+    await settle();
+    t.below(Math.abs(linked(passing).stops.at(-1).p[0] - 0.5), 1e-3, "the moving stop, half way");
+    t.equal(added.svg.childElementCount, 5, "stops once one's added");
+    t.equal(`${linked(shape).width} ${linked(shape).height}`, "200 400", "the box at its end");
+    t.above(shape.drawn.height / shape.drawn.width, 1.9, "and its picture's shape");
+    slide(passing, 0);
+    passing.motion.play.click();
+    await sleep(700);
+    t.above(passing.motion.t, 0.02, "how far it has played");
+    passing.motion.play.click();
+    await settle();
+    const { t: stopped } = passing.motion;
+    await settle();
+    t.equal(passing.motion.t, stopped, "it stays where it was paused");
+    t.ok(!gpuError, `a WebGPU error: ${gpuError}`);
+});
